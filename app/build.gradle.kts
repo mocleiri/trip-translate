@@ -15,6 +15,8 @@ val keystoreProperties = Properties().apply {
         load(FileInputStream(keystorePropertiesFile))
     }
 }
+val hasReleaseSigning = keystorePropertiesFile.exists() &&
+    !keystoreProperties.getProperty("storeFile").isNullOrBlank()
 
 android {
     namespace = "com.example.instantvoicetranslate"
@@ -31,11 +33,13 @@ android {
     }
 
     signingConfigs {
-        create("release") {
-            storeFile = file(keystoreProperties.getProperty("storeFile", ""))
-            storePassword = keystoreProperties.getProperty("storePassword", "")
-            keyAlias = keystoreProperties.getProperty("keyAlias", "")
-            keyPassword = keystoreProperties.getProperty("keyPassword", "")
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(keystoreProperties.getProperty("storeFile"))
+                storePassword = keystoreProperties.getProperty("storePassword", "")
+                keyAlias = keystoreProperties.getProperty("keyAlias", "")
+                keyPassword = keystoreProperties.getProperty("keyPassword", "")
+            }
         }
     }
 
@@ -48,7 +52,9 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("release")
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -78,14 +84,10 @@ android {
         }
         jniLibs {
             pickFirsts += "lib/*/libonnxruntime.so"
-            useLegacyPackaging = true
+            // Keep native libraries uncompressed so Android can mmap them using
+            // the device's 16 KB page size.
+            useLegacyPackaging = false
         }
-    }
-
-    lint {
-        // onnxruntime-android:1.17.1 native lib is not 16KB-aligned, but the APK
-        // uses libonnxruntime.so from sherpa-onnx.aar (via pickFirsts), not Maven.
-        disable += "Unaligned16KbNativeLibs"
     }
 }
 
@@ -140,10 +142,7 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:5.3.2")
 
     // ONNX Runtime for NLLB offline translation inference
-    // MUST match version bundled in sherpa-onnx.aar (1.17.1) to avoid symbol versioning conflict.
-    // 16KB alignment warning is safe to ignore: the actual libonnxruntime.so in the APK
-    // comes from sherpa-onnx.aar via pickFirsts, not from this Maven dependency.
-    //noinspection Aligned16KB,NewerVersionAvailable,GradleDependency,Unaligned16KbNativeLibs
+    // Keep this version aligned with the runtime bundled in the Sherpa-ONNX AAR.
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.17.1")
 
 
