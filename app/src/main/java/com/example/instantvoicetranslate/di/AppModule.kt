@@ -1,6 +1,6 @@
 package com.example.instantvoicetranslate.di
 
-import com.example.instantvoicetranslate.asr.SherpaOnnxRecognizer
+import com.example.instantvoicetranslate.asr.AndroidSpeechRecognizer
 import com.example.instantvoicetranslate.asr.SpeechRecognizer
 import com.example.instantvoicetranslate.translation.TextTranslator
 import com.example.instantvoicetranslate.translation.FreeTranslator
@@ -16,7 +16,7 @@ abstract class AppModule {
 
     @Binds
     @Singleton
-    abstract fun bindSpeechRecognizer(impl: SherpaOnnxRecognizer): SpeechRecognizer
+    abstract fun bindSpeechRecognizer(impl: AndroidSpeechRecognizer): SpeechRecognizer
 
     @Binds
     @Singleton
