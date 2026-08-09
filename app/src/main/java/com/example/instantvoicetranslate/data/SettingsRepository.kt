@@ -21,7 +21,7 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
 data class AppSettings(
     val audioSource: AudioCaptureManager.Source = AudioCaptureManager.Source.MICROPHONE,
     val sourceLanguage: String = "en",
-    val targetLanguage: String = "ru",
+    val targetLanguage: String = "zh",
     val ttsSpeed: Float = 1.0f,
     val ttsPitch: Float = 1.0f,
     /** TTS volume relative to system stream volume (0.0–1.0). */
@@ -37,7 +37,6 @@ data class AppSettings(
     val audioDiagnostics: Boolean = false,
     /** Custom output directory for diagnostic WAV files (empty = default). */
     val diagOutputDir: String = "",
-    val offlineMode: Boolean = false,
 )
 
 @Singleton
@@ -59,7 +58,6 @@ class SettingsRepository @Inject constructor(
         private val KEY_DUCK_AUDIO = booleanPreferencesKey("duck_audio")
         private val KEY_AUDIO_DIAGNOSTICS = booleanPreferencesKey("audio_diagnostics")
         private val KEY_DIAG_OUTPUT_DIR = stringPreferencesKey("diag_output_dir")
-        private val KEY_OFFLINE_MODE = booleanPreferencesKey("offline_mode")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { prefs ->
@@ -68,8 +66,8 @@ class SettingsRepository @Inject constructor(
                 try { AudioCaptureManager.Source.valueOf(it) }
                 catch (_: Exception) { AudioCaptureManager.Source.MICROPHONE }
             } ?: AudioCaptureManager.Source.MICROPHONE,
-            sourceLanguage = prefs[KEY_SOURCE_LANG] ?: "en",
-            targetLanguage = prefs[KEY_TARGET_LANG] ?: "ru",
+            sourceLanguage = if (prefs[KEY_SOURCE_LANG] == "zh") "zh" else "en",
+            targetLanguage = if (prefs[KEY_SOURCE_LANG] == "zh") "en" else "zh",
             ttsSpeed = prefs[KEY_TTS_SPEED] ?: 1.0f,
             ttsPitch = prefs[KEY_TTS_PITCH] ?: 1.0f,
             ttsVolume = prefs[KEY_TTS_VOLUME] ?: 1.0f,
@@ -84,7 +82,6 @@ class SettingsRepository @Inject constructor(
             duckAudio = prefs[KEY_DUCK_AUDIO] ?: true,
             audioDiagnostics = prefs[KEY_AUDIO_DIAGNOSTICS] ?: false,
             diagOutputDir = prefs[KEY_DIAG_OUTPUT_DIR] ?: "",
-            offlineMode = prefs[KEY_OFFLINE_MODE] ?: false,
         )
     }
 
@@ -144,7 +141,4 @@ class SettingsRepository @Inject constructor(
         context.dataStore.edit { it[KEY_DIAG_OUTPUT_DIR] = dir }
     }
 
-    suspend fun updateOfflineMode(enabled: Boolean) {
-        context.dataStore.edit { it[KEY_OFFLINE_MODE] = enabled }
-    }
 }

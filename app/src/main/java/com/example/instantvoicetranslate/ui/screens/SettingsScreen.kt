@@ -16,10 +16,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -27,7 +23,6 @@ import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.OutlinedButton
@@ -56,7 +51,6 @@ import androidx.core.os.LocaleListCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.instantvoicetranslate.BuildConfig
 import com.example.instantvoicetranslate.R
-import com.example.instantvoicetranslate.data.ModelStatus
 import com.example.instantvoicetranslate.ui.theme.ThemeMode
 import com.example.instantvoicetranslate.ui.utils.LanguageUtils
 import com.example.instantvoicetranslate.ui.viewmodel.SettingsViewModel
@@ -68,7 +62,6 @@ fun SettingsScreen(
     onBack: () -> Unit,
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val nllbStatus by viewModel.nllbModelStatus.collectAsStateWithLifecycle()
 
     Scaffold(
         topBar = {
@@ -110,21 +103,8 @@ fun SettingsScreen(
             LanguageDropdown(
                 label = stringResource(R.string.label_target_language),
                 selected = settings.targetLanguage,
-                languages = LanguageUtils.targetLanguagesForMode(settings.offlineMode),
+                languages = LanguageUtils.sourceLanguages,
                 onSelect = { viewModel.updateTargetLanguage(it) }
-            )
-
-            HorizontalDivider(modifier = Modifier.padding(vertical = 16.dp))
-
-            // Offline Translation section
-            SectionHeader(stringResource(R.string.section_offline_translation))
-
-            OfflineModeSection(
-                offlineMode = settings.offlineMode,
-                nllbStatus = nllbStatus,
-                onToggleOfflineMode = { viewModel.updateOfflineMode(it) },
-                onDownload = { viewModel.downloadNllbModel() },
-                onDelete = { viewModel.deleteNllbModel() },
             )
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 16.dp))
@@ -349,6 +329,7 @@ private fun AppLanguageSelector() {
     }
 }
 
+/*
 @Composable
 private fun OfflineModeSection(
     offlineMode: Boolean,
@@ -518,6 +499,7 @@ private fun OfflineModeSection(
     }
 }
 
+*/
 @Composable
 private fun SectionHeader(title: String) {
     Text(

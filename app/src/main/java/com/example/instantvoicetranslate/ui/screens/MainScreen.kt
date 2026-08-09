@@ -51,6 +51,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -77,6 +78,8 @@ fun MainScreen(
     val translatedText by viewModel.translatedText.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
     val modelStatus by viewModel.modelStatus.collectAsStateWithLifecycle()
+    val isTranslationModelLoading by viewModel.isTranslationModelLoading.collectAsStateWithLifecycle()
+    val isTranslationModelLoaded by viewModel.isTranslationModelLoaded.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -104,7 +107,10 @@ fun MainScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier.clickable { viewModel.toggleLanguageDirection() },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Text(
                             text = LanguageUtils.displayName(settings.sourceLanguage),
                             style = MaterialTheme.typography.titleMedium
@@ -125,8 +131,8 @@ fun MainScreen(
                         Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.action_settings))
                     }
                 }
-            )
-        },
+                        )
+                    },
         snackbarHost = { SnackbarHost(snackbarHostState) },
         floatingActionButton = {
             if (modelStatus is ModelStatus.Ready) {
@@ -190,6 +196,27 @@ fun MainScreen(
             Spacer(modifier = Modifier.height(16.dp))
 
             // Model status
+            if (modelStatus is ModelStatus.Ready) {
+                FilledTonalButton(
+                    onClick = { viewModel.loadTranslationModel() },
+                    enabled = !isTranslationModelLoading && !isTranslationModelLoaded,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    when {
+                        isTranslationModelLoaded -> Text("Translation model loaded")
+                        isTranslationModelLoading -> {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Loading translation model...")
+                        }
+                        else -> Text("Load translation model")
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+            }
             when (val status = modelStatus) {
                 is ModelStatus.NotDownloaded -> {
                     Card(

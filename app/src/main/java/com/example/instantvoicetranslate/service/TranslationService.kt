@@ -15,11 +15,9 @@ import com.example.instantvoicetranslate.R
 import com.example.instantvoicetranslate.InstantVoiceTranslateApp
 import com.example.instantvoicetranslate.asr.SpeechRecognizer
 import com.example.instantvoicetranslate.audio.AudioCaptureManager
-import com.example.instantvoicetranslate.audio.AudioDiagnostics
 import com.example.instantvoicetranslate.data.ModelDownloader
 import com.example.instantvoicetranslate.data.SettingsRepository
 import com.example.instantvoicetranslate.data.TranslationUiState
-import com.example.instantvoicetranslate.translation.NllbTranslator
 import com.example.instantvoicetranslate.translation.TextTranslator
 import com.example.instantvoicetranslate.tts.TtsEngine
 import dagger.hilt.android.AndroidEntryPoint
@@ -28,7 +26,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -57,7 +55,6 @@ class TranslationService : Service() {
     @Inject lateinit var audioCaptureManager: AudioCaptureManager
     @Inject lateinit var speechRecognizer: SpeechRecognizer
     @Inject lateinit var translator: TextTranslator
-    @Inject lateinit var nllbTranslator: NllbTranslator
     @Inject lateinit var ttsEngine: TtsEngine
     @Inject lateinit var uiState: TranslationUiState
     @Inject lateinit var settingsRepository: SettingsRepository
@@ -168,17 +165,7 @@ class TranslationService : Service() {
             try {
                 val settings = settingsRepository.settings.first()
 
-                // Ensure model for source language is ready
                 val srcLang = settings.sourceLanguage
-                if (!modelDownloader.isModelReady(srcLang)) {
-                    Log.i(TAG, "Model for '$srcLang' not ready, downloading...")
-                    modelDownloader.ensureModelAvailable(srcLang)
-                    if (!modelDownloader.isModelReady(srcLang)) {
-                        uiState.setError("Model for $srcLang not downloaded")
-                        stopSelf()
-                        return@launch
-                    }
-                }
 
                 // Initialize recognizer if needed, or reinitialize if language changed
                 val needsInit = !speechRecognizer.isReady.value ||
@@ -188,19 +175,14 @@ class TranslationService : Service() {
                         speechRecognizer.release()
                     }
                     speechRecognizer.initialize(
-                        modelDownloader.getModelDir(srcLang).absolutePath,
+                        "",
                         srcLang
                     )
-                    // Initialize punctuation model if available
-                    if (srcLang == "en" && modelDownloader.isPunctModelReady()) {
-                        speechRecognizer.initializePunctuation(
-                            modelDownloader.getPunctModelDir().absolutePath
-                        )
-                    }
                 }
 
-                // Select translator based on offline mode
-                val activeTranslator: TextTranslator = if (settings.offlineMode) {
+                // Hy-MT2 is loaded automatically by the active translator.
+                val activeTranslator: TextTranslator = translator
+                /*
                     try {
                         if (!nllbTranslator.isInitialized) {
                             nllbTranslator.initialize()
@@ -219,6 +201,7 @@ class TranslationService : Service() {
                 } else {
                     translator
                 }
+                */
 
                 // Initialize TTS
                 val ttsLocale = Locale.forLanguageTag(settings.targetLanguage)
@@ -231,26 +214,12 @@ class TranslationService : Service() {
                 uiState.setRunning(true)
                 uiState.setError(null)
 
-                // Start audio capture using the source passed via intent
-                val rawAudioFlow = audioCaptureManager.startCapture(currentAudioSource)
-
-                // Filter out audio while TTS is speaking to prevent feedback loop
-                val audioFlow = if (settings.muteMicDuringTts) {
-                    rawAudioFlow.filter { !ttsEngine.isSpeaking.value }
-                } else {
-                    rawAudioFlow
-                }
-
-                // Attach audio diagnostics if enabled in settings.
-                // Recordings saved to: /sdcard/Android/data/<pkg>/files/audio_diag/
-                audioCaptureManager.diagnostics = if (settings.audioDiagnostics) {
-                    AudioDiagnostics(this@TranslationService, settings.diagOutputDir)
-                } else {
-                    null
-                }
-
-                // Start recognition (energy-based silence detection inside recognizer)
-                speechRecognizer.startRecognition(audioFlow)
+                // Android SpeechRecognizer owns the microphone. Do not start a
+                // second AudioRecord here; doing so prevents platform recognition
+                // callbacks from receiving audio. The Flow is unused by the
+                // Android adapter and remains only for interface compatibility.
+                audioCaptureManager.diagnostics = null
+                speechRecognizer.startRecognition(emptyFlow())
 
                 // Collect partial results -> UI
                 launch {

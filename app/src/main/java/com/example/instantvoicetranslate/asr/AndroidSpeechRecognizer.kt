@@ -3,6 +3,8 @@ package com.example.instantvoicetranslate.asr
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.SpeechRecognizer as PlatformSpeechRecognizer
 import android.speech.RecognizerIntent
@@ -13,6 +15,8 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -23,6 +27,9 @@ class AndroidSpeechRecognizer @Inject constructor(
 ) : SpeechRecognizer {
     companion object {
         private const val TAG = "AndroidSpeechRecognizer"
+        private const val RESULT_RESTART_DELAY_MS = 750L
+        private const val NO_MATCH_RESTART_DELAY_MS = 1_500L
+        private const val ERROR_RESTART_DELAY_MS = 3_000L
     }
 
     private val _partialText = MutableStateFlow("")
@@ -38,17 +45,22 @@ class AndroidSpeechRecognizer @Inject constructor(
     override val currentLanguage: StateFlow<String> = _currentLanguage
 
     private var recognizer: PlatformSpeechRecognizer? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    @Volatile private var listening = false
 
     override suspend fun initialize(modelDir: String, language: String) {
-        release()
-        if (!PlatformSpeechRecognizer.isRecognitionAvailable(context)) {
-            throw IllegalStateException("No Android speech recognition service is available")
+        withContext(Dispatchers.Main.immediate) {
+            recognizer?.destroy()
+            recognizer = null
+            if (!PlatformSpeechRecognizer.isRecognitionAvailable(context)) {
+                throw IllegalStateException("No Android speech recognition service is available")
+            }
+            recognizer = PlatformSpeechRecognizer.createSpeechRecognizer(context).also {
+                it.setRecognitionListener(listener)
+            }
+            _currentLanguage.value = language
+            _isReady.value = true
         }
-        recognizer = PlatformSpeechRecognizer.createSpeechRecognizer(context).also {
-            it.setRecognitionListener(listener)
-        }
-        _currentLanguage.value = language
-        _isReady.value = true
     }
 
     override fun startRecognition(audioFlow: Flow<FloatArray>) {
@@ -56,25 +68,37 @@ class AndroidSpeechRecognizer @Inject constructor(
             Log.e(TAG, "startRecognition called before initialize")
             return
         }
-        _partialText.value = ""
-        speechRecognizer.startListening(
-            Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag(_currentLanguage.value))
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-            },
-        )
+        mainHandler.post {
+            listening = true
+            _partialText.value = ""
+            try {
+                speechRecognizer.startListening(
+                    Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag(_currentLanguage.value))
+                        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                        putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                    },
+                )
+            } catch (error: Throwable) {
+                Log.e(TAG, "Could not start Android speech recognition", error)
+                _partialText.value = ""
+            }
+        }
     }
 
     override fun stopRecognition() {
-        recognizer?.stopListening()
+        listening = false
+        mainHandler.post { recognizer?.stopListening() }
         _partialText.value = ""
     }
 
     override fun release() {
-        recognizer?.destroy()
-        recognizer = null
+        listening = false
+        mainHandler.post {
+            recognizer?.destroy()
+            recognizer = null
+        }
         _isReady.value = false
         _partialText.value = ""
     }
@@ -93,14 +117,36 @@ class AndroidSpeechRecognizer @Inject constructor(
             val text = results.firstResult()
             _partialText.value = ""
             if (text.isNotBlank()) _recognizedSegments.tryEmit(text)
+            restartListening(RESULT_RESTART_DELAY_MS)
         }
 
         override fun onError(error: Int) {
             Log.w(TAG, "Speech recognition error: $error")
             _partialText.value = ""
+            val delay = if (error == PlatformSpeechRecognizer.ERROR_NO_MATCH) {
+                NO_MATCH_RESTART_DELAY_MS
+            } else {
+                ERROR_RESTART_DELAY_MS
+            }
+            restartListening(delay)
         }
 
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
+    }
+
+    private fun restartListening(delayMs: Long) {
+        if (!listening) return
+        mainHandler.postDelayed({
+            if (!listening) return@postDelayed
+            recognizer?.startListening(
+                Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag(_currentLanguage.value))
+                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                },
+            )
+        }, delayMs)
     }
 
     private fun Bundle?.firstResult(): String =

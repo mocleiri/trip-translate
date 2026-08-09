@@ -3,7 +3,7 @@ package com.example.instantvoicetranslate.di
 import com.example.instantvoicetranslate.asr.AndroidSpeechRecognizer
 import com.example.instantvoicetranslate.asr.SpeechRecognizer
 import com.example.instantvoicetranslate.translation.TextTranslator
-import com.example.instantvoicetranslate.translation.FreeTranslator
+import com.example.instantvoicetranslate.translation.LlamaCppTranslator
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -20,5 +20,5 @@ abstract class AppModule {
 
     @Binds
     @Singleton
-    abstract fun bindTextTranslator(impl: FreeTranslator): TextTranslator
+    abstract fun bindTextTranslator(impl: LlamaCppTranslator): TextTranslator
 }

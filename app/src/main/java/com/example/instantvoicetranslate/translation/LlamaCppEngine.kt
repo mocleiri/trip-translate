@@ -1,0 +1,97 @@
+package com.example.instantvoicetranslate.translation
+
+import android.content.Context
+import android.util.Log
+import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.File
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * Small Kotlin/JNI boundary for the future llama.cpp Android backend.
+ *
+ * Native loading is deliberately lazy: builds without the native artifact stay
+ * installable, while callers receive a useful error instead of a startup crash.
+ */
+@Singleton
+class LlamaCppEngine @Inject constructor(
+    @ApplicationContext private val context: Context
+) {
+    companion object {
+        private const val TAG = "LlamaCppEngine"
+        private const val LIBRARY = "llama-android"
+    }
+
+    private var nativeHandle: Long = 0L
+    private var nativeLoaded = false
+    private val engineLock = ReentrantLock()
+
+    val isLoaded: Boolean
+        get() = engineLock.withLock { nativeHandle != 0L }
+
+    fun load(modelFile: File, contextSize: Int = 2048, threads: Int = 4) {
+        engineLock.withLock {
+            require(modelFile.isFile) { "GGUF model does not exist: ${modelFile.absolutePath}" }
+            loadNativeLibrary()
+            check(nativeLoaded) { "llama.cpp native library is unavailable" }
+            check(nativeHandle == 0L) { "A llama.cpp model is already loaded" }
+            val nativeLibDir = context.applicationInfo.nativeLibraryDir
+            nativeHandle = nativeLoad(modelFile.absolutePath, nativeLibDir, contextSize, threads)
+            check(nativeHandle != 0L) { "llama.cpp failed to load ${modelFile.name}" }
+        }
+    }
+
+    fun generate(prompt: String, maxTokens: Int = 256): String {
+        return engineLock.withLock {
+            generateLocked(prompt, maxTokens)
+        }
+    }
+
+    /** Clears the KV cache so every translation is an independent request. */
+    fun reset() {
+        engineLock.withLock {
+            check(nativeHandle != 0L) { "No llama.cpp model is loaded" }
+            nativeReset(nativeHandle)
+        }
+    }
+
+    fun close() {
+        engineLock.withLock {
+            if (nativeHandle != 0L) {
+                nativeFree(nativeHandle)
+                nativeHandle = 0L
+            }
+        }
+    }
+
+    fun <T> useExclusive(block: LlamaCppEngine.() -> T): T = engineLock.withLock { block() }
+
+    fun generateAfterReset(prompt: String, maxTokens: Int = 256): String = engineLock.withLock {
+        check(nativeHandle != 0L) { "No llama.cpp model is loaded" }
+        nativeReset(nativeHandle)
+        generateLocked(prompt, maxTokens)
+    }
+
+    private fun generateLocked(prompt: String, maxTokens: Int): String {
+        check(nativeHandle != 0L) { "No llama.cpp model is loaded" }
+        require(prompt.isNotBlank()) { "Prompt must not be blank" }
+        return nativeGenerate(nativeHandle, prompt, maxTokens)
+    }
+
+    private fun loadNativeLibrary() {
+        if (nativeLoaded) return
+        try {
+            System.loadLibrary(LIBRARY)
+            nativeLoaded = true
+        } catch (error: UnsatisfiedLinkError) {
+            Log.e(TAG, "llama.cpp native library is not packaged", error)
+        }
+    }
+
+    private external fun nativeLoad(path: String, nativeLibDir: String, contextSize: Int, threads: Int): Long
+    private external fun nativeGenerate(handle: Long, prompt: String, maxTokens: Int): String
+    private external fun nativeReset(handle: Long)
+    private external fun nativeFree(handle: Long)
+}

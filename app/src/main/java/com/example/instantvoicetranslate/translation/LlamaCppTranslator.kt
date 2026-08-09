@@ -1,0 +1,85 @@
+package com.example.instantvoicetranslate.translation
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import java.io.File
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/** Translation adapter that will host Hy-MT2 GGUF once the native backend is added. */
+@Singleton
+class LlamaCppTranslator @Inject constructor(
+    private val engine: LlamaCppEngine,
+    private val modelManager: HyMt2ModelManager,
+) : TextTranslator {
+    private val _isAvailable = MutableStateFlow(false)
+    override val isAvailable: StateFlow<Boolean> = _isAvailable.asStateFlow()
+
+    suspend fun loadModel(modelFile: File) = withContext(Dispatchers.IO) {
+        engine.load(modelFile)
+        _isAvailable.value = true
+    }
+
+    override suspend fun translate(
+        text: String,
+        from: String,
+        to: String,
+        previousTranslation: String?
+    ): Result<String> = withContext(Dispatchers.Default) {
+        runCatching {
+            requireSupportedLanguagePair(from, to)
+            val modelFile = modelManager.downloadIfNeeded()
+            engine.useExclusive {
+                if (!isLoaded) {
+                    load(modelFile)
+                    _isAvailable.value = true
+                }
+                generateAfterReset(buildPrompt(text, from, to, previousTranslation)).trim()
+            }
+        }
+    }
+
+    fun release() {
+        engine.close()
+        _isAvailable.value = false
+    }
+
+    private fun buildPrompt(text: String, from: String, to: String, previous: String?): String {
+        val context = previous?.takeIf { it.isNotBlank() }?.let {
+            "\nPrevious translation: $it"
+        }.orEmpty()
+        val instruction = "Translate the following ${displayLanguage(from)} text into " +
+            "${displayLanguage(to)}. Output only the translated result without any additional " +
+            "explanation.$context\n\n$text"
+        return "$HY_BEGIN$HY_USER$instruction$HY_ASSISTANT"
+    }
+
+    private fun requireSupportedLanguagePair(from: String, to: String) {
+        val source = normalizeLanguage(from)
+        val target = normalizeLanguage(to)
+        require(source != target && setOf(source, target) == setOf("en", "zh")) {
+            "Hy-MT2 supports only Chinese <-> English translation in this app"
+        }
+    }
+
+    private fun normalizeLanguage(language: String): String = when (language.lowercase()) {
+        "en", "en-us", "en-gb" -> "en"
+        "zh", "zh-cn", "zh-hans" -> "zh"
+        else -> language.lowercase()
+    }
+
+    private fun displayLanguage(language: String): String = when (language.lowercase()) {
+        "en", "en-us", "en-gb" -> "English"
+        "zh", "zh-cn", "zh-hans" -> "Chinese"
+        else -> error("Unsupported language: $language")
+    }
+
+    private companion object {
+        const val HY_BEGIN = "<\uFF5Chy_begin\u2581of\u2581sentence\uFF5C>"
+        const val HY_USER = "<\uFF5Chy_User\uFF5C>"
+        const val HY_ASSISTANT = "<\uFF5Chy_Assistant\uFF5C>"
+    }
+}

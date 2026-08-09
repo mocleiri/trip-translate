@@ -8,22 +8,25 @@ import androidx.lifecycle.viewModelScope
 import com.example.instantvoicetranslate.asr.SpeechRecognizer
 import com.example.instantvoicetranslate.audio.AudioCaptureManager
 import com.example.instantvoicetranslate.data.AppSettings
-import com.example.instantvoicetranslate.data.ModelDownloader
 import com.example.instantvoicetranslate.data.ModelStatus
 import com.example.instantvoicetranslate.data.SettingsRepository
 import com.example.instantvoicetranslate.data.TranslationUiState
 import com.example.instantvoicetranslate.service.TranslationService
-import com.example.instantvoicetranslate.translation.NllbModelManager
-import com.example.instantvoicetranslate.translation.NllbTranslator
+import com.example.instantvoicetranslate.translation.HyMt2ModelManager
+import com.example.instantvoicetranslate.translation.LlamaCppEngine
 import com.example.instantvoicetranslate.tts.TtsEngine
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import javax.inject.Inject
 
@@ -37,11 +40,10 @@ class MainViewModel @Inject constructor(
     private val application: Application,
     private val translationUiState: TranslationUiState,
     private val settingsRepository: SettingsRepository,
-    private val modelDownloader: ModelDownloader,
+    private val hyMt2ModelManager: HyMt2ModelManager,
     private val speechRecognizer: SpeechRecognizer,
     private val ttsEngine: TtsEngine,
-    private val nllbModelManager: NllbModelManager,
-    private val nllbTranslator: NllbTranslator,
+    private val llamaCppEngine: LlamaCppEngine,
 ) : AndroidViewModel(application) {
 
     companion object {
@@ -56,10 +58,27 @@ class MainViewModel @Inject constructor(
     val originalText: StateFlow<String> = translationUiState.originalText
     val translatedText: StateFlow<String> = translationUiState.translatedText
     val error: StateFlow<String?> = translationUiState.error
-    val modelStatus: StateFlow<ModelStatus> = modelDownloader.status
+    val modelStatus: StateFlow<ModelStatus> = hyMt2ModelManager.status
+        .map { status ->
+            when (status) {
+                HyMt2ModelManager.DownloadStatus.NotDownloaded -> ModelStatus.NotDownloaded
+                is HyMt2ModelManager.DownloadStatus.Downloading -> ModelStatus.Downloading(
+                    progress = if (status.total > 0) status.downloaded.toFloat() / status.total else 0f,
+                    currentFile = HyMt2ModelManager.FILE_NAME,
+                )
+                HyMt2ModelManager.DownloadStatus.Ready -> ModelStatus.Ready
+                is HyMt2ModelManager.DownloadStatus.Error -> ModelStatus.Error(status.message)
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, ModelStatus.NotDownloaded)
 
     val settings: StateFlow<AppSettings> = settingsRepository.settings
         .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
+
+    private val _isTranslationModelLoading = MutableStateFlow(false)
+    val isTranslationModelLoading: StateFlow<Boolean> = _isTranslationModelLoading.asStateFlow()
+    private val _isTranslationModelLoaded = MutableStateFlow(llamaCppEngine.isLoaded)
+    val isTranslationModelLoaded: StateFlow<Boolean> = _isTranslationModelLoaded.asStateFlow()
 
     init {
         preloadPipelineComponents()
@@ -78,106 +97,53 @@ class MainViewModel @Inject constructor(
             val currentSettings = settingsRepository.settings.first()
             val srcLang = currentSettings.sourceLanguage
 
-            // If model files are already cached, show "Initializing" instead of
-            // "Not Downloaded" to avoid a confusing flash of the download card.
-            if (modelDownloader.isModelReady(srcLang)) {
-                modelDownloader.updateStatus(ModelStatus.Initializing("Loading speech model..."))
-            }
-
-            // 1a. Start punctuation model download in parallel (no dependency on ASR)
-            val loadPunct = srcLang == "en"
-            val punctJob = if (loadPunct) {
-                async {
-                    try {
-                        modelDownloader.ensurePunctModelAvailable()
-                    } catch (e: Exception) {
-                        Log.w(TAG, "Punctuation model download failed", e)
-                    }
-                }
-            } else null
-
-            // 1b. Ensure ASR model files are downloaded
-            // ensureModelAvailable() sets status to Ready internally after download,
-            // but we override it below -- the FAB must NOT appear yet.
-            modelDownloader.ensureModelAvailable(srcLang)
-            if (!modelDownloader.isModelReady(srcLang)) {
-                Log.w(TAG, "ASR model for '$srcLang' not ready after ensureModelAvailable")
-                punctJob?.cancel()
-                return@launch
-            }
-
-            // 2. Pre-initialize ASR recognizer (loads ONNX model into memory)
-            modelDownloader.updateStatus(ModelStatus.Initializing("Loading speech model..."))
-
             if (!speechRecognizer.isReady.value || speechRecognizer.currentLanguage.value != srcLang) {
                 try {
                     if (speechRecognizer.isReady.value) {
                         speechRecognizer.release()
                     }
-                    Log.i(TAG, "Pre-loading ASR model for '$srcLang'...")
-                    speechRecognizer.initialize(
-                        modelDownloader.getModelDir(srcLang).absolutePath,
-                        srcLang
-                    )
-                    Log.i(TAG, "ASR model pre-loaded successfully")
+                    speechRecognizer.initialize("", srcLang)
                 } catch (e: Exception) {
-                    Log.e(TAG, "Failed to pre-load ASR model", e)
-                    modelDownloader.updateStatus(ModelStatus.Error("ASR init failed: ${e.message}"))
-                    punctJob?.cancel()
-                    return@launch
+                    Log.e(TAG, "Android speech recognition unavailable", e)
                 }
             }
 
-            // 3. Wait for punctuation download (started in parallel) and initialize
-            if (loadPunct) {
-                modelDownloader.updateStatus(ModelStatus.Initializing("Loading punctuation model..."))
-                try {
-                    punctJob?.await()
-                    if (modelDownloader.isPunctModelReady()) {
-                        speechRecognizer.initializePunctuation(
-                            modelDownloader.getPunctModelDir().absolutePath
-                        )
-                        Log.i(TAG, "Punctuation model pre-loaded")
-                    }
-                } catch (e: Exception) {
-                    Log.w(TAG, "Punctuation model not available, continuing without it", e)
-                }
-            }
-
-            // 4. Pre-initialize TTS engine
-            modelDownloader.updateStatus(ModelStatus.Initializing("Starting TTS engine..."))
             val ttsLocale = Locale.forLanguageTag(currentSettings.targetLanguage)
             if (!ttsEngine.isInitialized.value) {
                 Log.i(TAG, "Pre-initializing TTS for locale: $ttsLocale")
                 ttsEngine.initialize(ttsLocale)
             }
 
-            // 5. If offline mode is enabled and NLLB model is downloaded, pre-load it
-            if (currentSettings.offlineMode && nllbModelManager.isModelReady()) {
-                modelDownloader.updateStatus(ModelStatus.Initializing("Loading offline translation model..."))
-                try {
-                    if (!nllbTranslator.isInitialized) {
-                        nllbTranslator.initialize()
-                    }
-                    Log.i(TAG, "NLLB translator pre-loaded for offline mode")
-                } catch (e: Throwable) {
-                    // Catch Throwable (not just Exception) because UnsatisfiedLinkError
-                    // is an Error, not an Exception, and can occur if ONNX Runtime
-                    // native libraries are incompatible.
-                    Log.e(TAG, "Failed to pre-load NLLB translator", e)
-                }
+            try {
+                hyMt2ModelManager.downloadIfNeeded()
+            } catch (e: Exception) {
+                Log.e(TAG, "Hy-MT2 model download failed", e)
             }
-
-            // ALL components ready -- NOW the FAB can appear
-            modelDownloader.updateStatus(ModelStatus.Ready)
-            Log.i(TAG, "Pipeline fully initialized for '$srcLang'")
         }
     }
 
     fun downloadModel() {
         viewModelScope.launch {
             val lang = settings.value.sourceLanguage
-            modelDownloader.ensureModelAvailable(lang)
+            hyMt2ModelManager.downloadIfNeeded()
+        }
+    }
+
+    fun loadTranslationModel() {
+        if (_isTranslationModelLoading.value || _isTranslationModelLoaded.value) return
+        viewModelScope.launch {
+            _isTranslationModelLoading.value = true
+            try {
+                withContext(Dispatchers.IO) {
+                    llamaCppEngine.load(hyMt2ModelManager.downloadIfNeeded())
+                }
+                _isTranslationModelLoaded.value = true
+            } catch (error: Exception) {
+                Log.e(TAG, "Hy-MT2 model load failed", error)
+                translationUiState.setError("Translation model load failed: ${error.message}")
+            } finally {
+                _isTranslationModelLoading.value = false
+            }
         }
     }
 
@@ -236,6 +202,14 @@ class MainViewModel @Inject constructor(
     fun updateAudioSource(source: AudioCaptureManager.Source) {
         viewModelScope.launch {
             settingsRepository.updateAudioSource(source)
+        }
+    }
+
+    fun toggleLanguageDirection() {
+        viewModelScope.launch {
+            val current = settings.value
+            settingsRepository.updateSourceLanguage(current.targetLanguage)
+            settingsRepository.updateTargetLanguage(current.sourceLanguage)
         }
     }
 

@@ -16,8 +16,8 @@
     <string name="audio_source_system_audio">System Audio</string>
 
     <!-- Model Status -->
-    <string name="model_not_downloaded">STT model not downloaded</string>
-    <string name="model_download_button">Download (~44 MB)</string>
+    <string name="model_not_downloaded">Hy-MT2 offline model not downloaded</string>
+    <string name="model_download_button">Download (~1.1 GB)</string>
     <string name="model_downloading">Downloading model…</string>
     <string name="model_initializing">Initializing…</string>
     <string name="model_download_error">Download error: %1$s</string>
@@ -59,7 +59,7 @@
     <string name="offline_downloading">Downloading…</string>
     <string name="offline_initializing">Initializing…</string>
     <string name="offline_model_installed">Offline model installed</string>
-    <string name="offline_model_size">NLLB-200 (~1.3 GB)</string>
+    <string name="offline_model_size">Hy-MT2-1.8B (~1.1 GB)</string>
     <string name="action_delete_model">Delete model</string>
     <string name="offline_download_failed">Download failed</string>
 

@@ -1,5 +1,7 @@
 import java.util.Properties
 import java.io.FileInputStream
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 
 plugins {
     id("com.android.application")
@@ -8,6 +10,11 @@ plugins {
     id("com.google.dagger.hilt.android")
     id("com.google.devtools.ksp")
 }
+
+// Make test APKs easy to identify on the device without changing the release
+// version manually for every build.
+val buildVersionTimestamp = LocalDateTime.now()
+    .format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmm"))
 
 val keystorePropertiesFile = rootProject.file("keystore.properties")
 val keystoreProperties = Properties().apply {
@@ -22,14 +29,33 @@ android {
     namespace = "com.example.instantvoicetranslate"
     compileSdk = 36
 
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
+
+    ndkVersion = "28.2.13676358"
+
     defaultConfig {
         applicationId = "com.example.instantvoicetranslate"
         minSdk = 29 // Android 10 — required for AudioPlaybackCapture
         targetSdk = 36
         versionCode = 2
-        versionName = "0.2"
+        versionName = "0.2-$buildVersionTimestamp"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        externalNativeBuild {
+            cmake {
+                cppFlags += "-std=c++17"
+                arguments += "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON"
+            }
+        }
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
     }
 
     signingConfigs {
@@ -85,7 +111,18 @@ android {
         jniLibs {
             // Keep native libraries uncompressed so Android can mmap them using
             // the device's 16 KB page size.
-            useLegacyPackaging = false
+            useLegacyPackaging = true
+            // ggml builds several ARM CPU variants. On Snapdragon devices the
+            // runtime scorer can select an unstable fused variant, so package
+            // only the portable/runtime-selected backend and avoid duplicates.
+            excludes += setOf(
+                "**/libggml-cpu-android_armv8.0_1.so",
+                "**/libggml-cpu-android_armv8.2_1.so",
+                "**/libggml-cpu-android_armv8.6_1.so",
+                "**/libggml-cpu-android_armv9.0_1.so",
+                "**/libggml-cpu-android_armv9.2_1.so",
+                "**/libggml-cpu-android_armv9.2_2.so",
+            )
         }
     }
 }
@@ -144,3 +181,4 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
 }
+
