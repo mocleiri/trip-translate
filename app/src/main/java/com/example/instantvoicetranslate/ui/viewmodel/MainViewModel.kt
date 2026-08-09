@@ -130,12 +130,21 @@ class MainViewModel @Inject constructor(
     }
 
     fun loadTranslationModel() {
-        if (_isTranslationModelLoading.value || _isTranslationModelLoaded.value) return
+        if (_isTranslationModelLoading.value) return
+        // The translator can lazily load the engine before this UI button is
+        // used. Reflect the actual engine state instead of trying a second
+        // load and incorrectly showing a model-load failure.
+        if (llamaCppEngine.isLoaded) {
+            _isTranslationModelLoaded.value = true
+            return
+        }
         viewModelScope.launch {
             _isTranslationModelLoading.value = true
             try {
                 withContext(Dispatchers.IO) {
-                    llamaCppEngine.load(hyMt2ModelManager.downloadIfNeeded())
+                    if (!llamaCppEngine.isLoaded) {
+                        llamaCppEngine.load(hyMt2ModelManager.downloadIfNeeded())
+                    }
                 }
                 _isTranslationModelLoaded.value = true
             } catch (error: Exception) {

@@ -31,14 +31,25 @@ class LlamaCppEngine @Inject constructor(
     val isLoaded: Boolean
         get() = engineLock.withLock { nativeHandle != 0L }
 
-    fun load(modelFile: File, contextSize: Int = 2048, threads: Int = 4) {
+    /**
+     * The S25 FE has ten CPU cores. Six inference threads gives the CPU backend
+     * enough parallelism without competing as aggressively with the UI and ASR
+     * threads. Prompt evaluation uses the same count independently of decoding.
+     */
+    fun load(modelFile: File, contextSize: Int = 2048, threads: Int = 6, promptThreads: Int = 6) {
         engineLock.withLock {
             require(modelFile.isFile) { "GGUF model does not exist: ${modelFile.absolutePath}" }
             loadNativeLibrary()
             check(nativeLoaded) { "llama.cpp native library is unavailable" }
             check(nativeHandle == 0L) { "A llama.cpp model is already loaded" }
             val nativeLibDir = context.applicationInfo.nativeLibraryDir
-            nativeHandle = nativeLoad(modelFile.absolutePath, nativeLibDir, contextSize, threads)
+            nativeHandle = nativeLoad(
+                modelFile.absolutePath,
+                nativeLibDir,
+                contextSize,
+                threads,
+                promptThreads,
+            )
             check(nativeHandle != 0L) { "llama.cpp failed to load ${modelFile.name}" }
         }
     }
@@ -74,6 +85,17 @@ class LlamaCppEngine @Inject constructor(
         generateLocked(prompt, maxTokens)
     }
 
+    /**
+     * Keeps a fixed prompt prefix in the native KV cache. The suffix is still
+     * an independent request: native code removes the previous suffix and its
+     * generated tokens before evaluating the next one.
+     */
+    fun generateWithCachedPrefix(prefix: String, suffix: String, maxTokens: Int = 256): String = engineLock.withLock {
+        check(nativeHandle != 0L) { "No llama.cpp model is loaded" }
+        require(prefix.isNotBlank() && suffix.isNotBlank()) { "Prompt prefix and suffix must not be blank" }
+        nativeGenerateWithCachedPrefix(nativeHandle, prefix, suffix, maxTokens)
+    }
+
     private fun generateLocked(prompt: String, maxTokens: Int): String {
         check(nativeHandle != 0L) { "No llama.cpp model is loaded" }
         require(prompt.isNotBlank()) { "Prompt must not be blank" }
@@ -90,8 +112,20 @@ class LlamaCppEngine @Inject constructor(
         }
     }
 
-    private external fun nativeLoad(path: String, nativeLibDir: String, contextSize: Int, threads: Int): Long
+    private external fun nativeLoad(
+        path: String,
+        nativeLibDir: String,
+        contextSize: Int,
+        threads: Int,
+        promptThreads: Int,
+    ): Long
     private external fun nativeGenerate(handle: Long, prompt: String, maxTokens: Int): String
+    private external fun nativeGenerateWithCachedPrefix(
+        handle: Long,
+        prefix: String,
+        suffix: String,
+        maxTokens: Int,
+    ): String
     private external fun nativeReset(handle: Long)
     private external fun nativeFree(handle: Long)
 }

@@ -116,7 +116,8 @@ class AndroidSpeechRecognizer @Inject constructor(
         override fun onResults(results: Bundle?) {
             val text = results.firstResult()
             _partialText.value = ""
-            if (text.isNotBlank()) _recognizedSegments.tryEmit(text)
+            val emitted = text.isNotBlank() && _recognizedSegments.tryEmit(text)
+            Log.i(TAG, "ASR final result chars=${text.length} emitted=$emitted")
             restartListening(RESULT_RESTART_DELAY_MS)
         }
 

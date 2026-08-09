@@ -8,6 +8,7 @@ import android.content.pm.ServiceInfo
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.example.instantvoicetranslate.MainActivity
@@ -243,6 +244,7 @@ class TranslationService : Service() {
 
                         // Show original text immediately (no waiting for translation)
                         uiState.updateOriginal(segment)
+                        Log.i(TAG, "Translation queued seq=$seqNum inputChars=${segment.length}")
 
                         val srcLang = settings.sourceLanguage
                         val tgtLang = settings.targetLanguage
@@ -254,10 +256,13 @@ class TranslationService : Service() {
                         launch {
                             translationSemaphore.acquire()
                             try {
+                                val startedAt = SystemClock.elapsedRealtime()
+                                Log.i(TAG, "Translation dispatch seq=$seqNum")
                                 val result = activeTranslator.translate(
                                     segment, srcLang, tgtLang, contextSegment
                                 )
                                 result.onSuccess { translated ->
+                                    Log.i(TAG, "Translation result seq=$seqNum outputChars=${translated.length} durationMs=${SystemClock.elapsedRealtime() - startedAt}")
                                     lastTranslatedSegment = translated
                                     uiState.updateTranslated(translated)
                                     if (settings.autoSpeak) {
@@ -268,7 +273,7 @@ class TranslationService : Service() {
                                         flushTtsBuffer()
                                     }
                                 }.onFailure { error ->
-                                    Log.e(TAG, "Translation failed for segment #$seqNum", error)
+                                    Log.e(TAG, "Translation failed seq=$seqNum durationMs=${SystemClock.elapsedRealtime() - startedAt}", error)
                                     uiState.setError("Translation failed: ${error.message}")
                                 }
                             } finally {

@@ -1,5 +1,7 @@
 package com.example.instantvoicetranslate.translation
 
+import android.os.SystemClock
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -29,7 +31,9 @@ class LlamaCppTranslator @Inject constructor(
         to: String,
         previousTranslation: String?
     ): Result<String> = withContext(Dispatchers.Default) {
-        runCatching {
+        val startedAt = SystemClock.elapsedRealtime()
+        Log.i(TAG, "Translation start $from->$to inputChars=${text.length} hasPrevious=${!previousTranslation.isNullOrBlank()}")
+        val result = runCatching {
             requireSupportedLanguagePair(from, to)
             val modelFile = modelManager.downloadIfNeeded()
             engine.useExclusive {
@@ -37,9 +41,18 @@ class LlamaCppTranslator @Inject constructor(
                     load(modelFile)
                     _isAvailable.value = true
                 }
-                generateAfterReset(buildPrompt(text, from, to, previousTranslation)).trim()
+                val prompt = buildPrompt(text, from, to, previousTranslation)
+                engine.generateWithCachedPrefix(prompt.prefix, prompt.suffix)
+                    .trim()
+                    .also { check(it.isNotBlank()) { "llama.cpp returned an empty translation" } }
             }
         }
+        result.onSuccess { translation ->
+            Log.i(TAG, "Translation complete outputChars=${translation.length} durationMs=${SystemClock.elapsedRealtime() - startedAt}")
+        }.onFailure { error ->
+            Log.e(TAG, "Translation failed durationMs=${SystemClock.elapsedRealtime() - startedAt}", error)
+        }
+        result
     }
 
     fun release() {
@@ -47,14 +60,17 @@ class LlamaCppTranslator @Inject constructor(
         _isAvailable.value = false
     }
 
-    private fun buildPrompt(text: String, from: String, to: String, previous: String?): String {
+    private fun buildPrompt(text: String, from: String, to: String, previous: String?): PromptParts {
         val context = previous?.takeIf { it.isNotBlank() }?.let {
             "\nPrevious translation: $it"
         }.orEmpty()
         val instruction = "Translate the following ${displayLanguage(from)} text into " +
             "${displayLanguage(to)}. Output only the translated result without any additional " +
-            "explanation.$context\n\n$text"
-        return "$HY_BEGIN$HY_USER$instruction$HY_ASSISTANT"
+            "explanation.$context\n\n"
+        return PromptParts(
+            prefix = "$HY_BEGIN$HY_USER$instruction",
+            suffix = "$text$HY_ASSISTANT",
+        )
     }
 
     private fun requireSupportedLanguagePair(from: String, to: String) {
@@ -78,8 +94,11 @@ class LlamaCppTranslator @Inject constructor(
     }
 
     private companion object {
+        const val TAG = "LlamaCppTranslator"
         const val HY_BEGIN = "<\uFF5Chy_begin\u2581of\u2581sentence\uFF5C>"
         const val HY_USER = "<\uFF5Chy_User\uFF5C>"
         const val HY_ASSISTANT = "<\uFF5Chy_Assistant\uFF5C>"
     }
+
+    private data class PromptParts(val prefix: String, val suffix: String)
 }
