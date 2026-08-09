@@ -76,23 +76,17 @@ class TtsEngine @Inject constructor(
     private val speechQueue = Channel<String>(Channel.UNLIMITED)
     private var queueScope: CoroutineScope? = null
 
-    fun initialize(locale: Locale = Locale.forLanguageTag("ru"), onReady: (() -> Unit)? = null) {
+    fun initialize(locale: Locale = Locale.US, onReady: (() -> Unit)? = null) {
         // If already initialized with a working engine, just update locale
         if (_isInitialized.value && tts != null) {
-            tts?.language = locale
+            applyLocale(locale)
             onReady?.invoke()
             return
         }
 
         tts = TextToSpeech(context) { status ->
             if (status == TextToSpeech.SUCCESS) {
-                val result = tts?.setLanguage(locale)
-                if (result == TextToSpeech.LANG_MISSING_DATA ||
-                    result == TextToSpeech.LANG_NOT_SUPPORTED
-                ) {
-                    Log.w(TAG, "Language $locale not supported, trying English")
-                    tts?.language = Locale.US
-                }
+                applyLocale(locale)
 
                 // Use USAGE_ASSISTANT so that TTS audio is NOT captured by
                 // MediaProjection (AudioPlaybackCapture). Android automatically
@@ -179,6 +173,31 @@ class TtsEngine @Inject constructor(
     fun setDuckingEnabled(enabled: Boolean) {
         duckingEnabled = enabled
         if (!enabled) releaseAudioFocus()
+    }
+
+    /** Releases Android TTS and audio resources when the owning component is destroyed. */
+    fun shutdown() {
+        stop()
+        queueScope?.cancel()
+        queueScope = null
+        tts?.shutdown()
+        tts = null
+        _isInitialized.value = false
+    }
+
+    private fun applyLocale(locale: Locale) {
+        val result = tts?.setLanguage(locale)
+        if (result == TextToSpeech.LANG_MISSING_DATA ||
+            result == TextToSpeech.LANG_NOT_SUPPORTED
+        ) {
+            Log.w(TAG, "Language $locale is not supported; falling back to English")
+            val fallbackResult = tts?.setLanguage(Locale.US)
+            if (fallbackResult == TextToSpeech.LANG_MISSING_DATA ||
+                fallbackResult == TextToSpeech.LANG_NOT_SUPPORTED
+            ) {
+                Log.e(TAG, "English TTS language is not available")
+            }
+        }
     }
 
     private fun requestAudioFocus() {

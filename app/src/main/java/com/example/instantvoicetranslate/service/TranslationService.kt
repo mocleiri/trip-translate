@@ -440,6 +440,7 @@ class TranslationService : Service() {
         super.onDestroy()
         pipelineJob?.cancel()
         serviceScope.cancel()
+        ttsEngine.shutdown()
         uiState.setRunning(false)
     }
 }

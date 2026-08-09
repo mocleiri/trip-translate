@@ -83,7 +83,6 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
         jniLibs {
-            pickFirsts += "lib/*/libonnxruntime.so"
             // Keep native libraries uncompressed so Android can mmap them using
             // the device's 16 KB page size.
             useLegacyPackaging = false
@@ -135,16 +134,8 @@ dependencies {
     // Coroutines
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 
-    // Sherpa-ONNX for streaming ASR (local AAR)
-    implementation(files("libs/sherpa-onnx.aar"))
-
     // OkHttp for translation API + model downloads
     implementation("com.squareup.okhttp3:okhttp:5.3.2")
-
-    // ONNX Runtime for NLLB offline translation inference
-    // Keep this version aligned with the runtime bundled in the Sherpa-ONNX AAR.
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.17.1")
-
 
     // Apache Commons Compress for tar.bz2 extraction (punctuation model)
     implementation("org.apache.commons:commons-compress:1.28.0")
