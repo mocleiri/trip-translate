@@ -57,6 +57,7 @@ class MainViewModel @Inject constructor(
 
     val isStarting: StateFlow<Boolean> = translationUiState.isStarting
     val isRunning: StateFlow<Boolean> = translationUiState.isRunning
+    val isCapturingScreen: StateFlow<Boolean> = translationUiState.isCapturingScreen
     val partialText: StateFlow<String> = translationUiState.partialText
     val originalText: StateFlow<String> = translationUiState.originalText
     val translatedText: StateFlow<String> = translationUiState.translatedText
@@ -191,6 +192,16 @@ class MainViewModel @Inject constructor(
         val intent = Intent(application, TranslationService::class.java).apply {
             action = TranslationService.ACTION_START
             putExtra(TranslationService.EXTRA_AUDIO_SOURCE, AudioCaptureManager.Source.SYSTEM_AUDIO.name)
+            putExtra(TranslationService.EXTRA_PROJECTION_RESULT_CODE, resultCode)
+            putExtra(TranslationService.EXTRA_PROJECTION_DATA, data)
+        }
+        application.startForegroundService(intent)
+    }
+
+    /** Starts one on-device OCR pass over a user-approved screen capture. */
+    fun captureScreen(resultCode: Int, data: Intent) {
+        val intent = Intent(application, TranslationService::class.java).apply {
+            action = TranslationService.ACTION_CAPTURE_SCREEN
             putExtra(TranslationService.EXTRA_PROJECTION_RESULT_CODE, resultCode)
             putExtra(TranslationService.EXTRA_PROJECTION_DATA, data)
         }

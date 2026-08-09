@@ -171,6 +171,10 @@ dependencies {
     // Apache Commons Compress for tar.bz2 extraction (punctuation model)
     implementation("org.apache.commons:commons-compress:1.28.0")
 
+    // Bundled, on-device OCR models for the screen-capture translator.
+    implementation("com.google.mlkit:text-recognition:16.0.1")
+    implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
+
     // Unit tests
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")

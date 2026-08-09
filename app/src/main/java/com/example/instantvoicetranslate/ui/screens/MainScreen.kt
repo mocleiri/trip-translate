@@ -23,6 +23,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -82,6 +83,7 @@ fun MainScreen(
 ) {
     val isStarting by viewModel.isStarting.collectAsStateWithLifecycle()
     val isRunning by viewModel.isRunning.collectAsStateWithLifecycle()
+    val isCapturingScreen by viewModel.isCapturingScreen.collectAsStateWithLifecycle()
     val partialText by viewModel.partialText.collectAsStateWithLifecycle()
     val segments by viewModel.segments.collectAsStateWithLifecycle()
     val translationHistory by viewModel.translationHistory.collectAsStateWithLifecycle()
@@ -102,6 +104,14 @@ fun MainScreen(
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK && result.data != null) {
             viewModel.startTranslationWithProjection(result.resultCode, result.data!!)
+        }
+    }
+
+    val screenCaptureLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+            viewModel.captureScreen(result.resultCode, result.data!!)
         }
     }
 
@@ -201,6 +211,29 @@ fun MainScreen(
                 onSelect = { viewModel.updateAudioSource(it) },
                 enabled = !isRunning,
             )
+
+            Spacer(modifier = Modifier.height(8.dp))
+            FilledTonalButton(
+                onClick = {
+                    val projectionManager = context.getSystemService(
+                        Context.MEDIA_PROJECTION_SERVICE
+                    ) as MediaProjectionManager
+                    screenCaptureLauncher.launch(projectionManager.createScreenCaptureIntent())
+                },
+                enabled = modelStatus is ModelStatus.Ready &&
+                    !isRunning && !isStarting && !isCapturingScreen,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                if (isCapturingScreen) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Capturing and translating screen…")
+                } else {
+                    Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Capture screen")
+                }
+            }
 
             Spacer(modifier = Modifier.height(16.dp))
 

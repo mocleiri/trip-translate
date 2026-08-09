@@ -31,6 +31,9 @@ class TranslationUiState @Inject constructor() {
     private val _isRunning = MutableStateFlow(false)
     val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
 
+    private val _isCapturingScreen = MutableStateFlow(false)
+    val isCapturingScreen: StateFlow<Boolean> = _isCapturingScreen.asStateFlow()
+
     private val _partialText = MutableStateFlow("")
     val partialText: StateFlow<String> = _partialText.asStateFlow()
 
@@ -115,6 +118,10 @@ class TranslationUiState @Inject constructor() {
         if (!running) {
             _partialText.value = ""
         }
+    }
+
+    fun setCapturingScreen(capturing: Boolean) {
+        _isCapturingScreen.value = capturing
     }
 
     fun clearTexts() {
