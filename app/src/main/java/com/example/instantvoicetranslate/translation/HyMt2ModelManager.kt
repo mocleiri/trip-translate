@@ -20,9 +20,9 @@ class HyMt2ModelManager @Inject constructor(
     @ApplicationContext context: Context,
 ) {
     companion object {
-        const val FILE_NAME = "Hy-MT2-1.8B-Q4_K_M.gguf"
+        const val FILE_NAME = "Hy-MT2-1.8B.i1-Q4_0.gguf"
         const val DOWNLOAD_URL =
-            "https://huggingface.co/tencent/Hy-MT2-1.8B-GGUF/resolve/main/$FILE_NAME"
+            "https://huggingface.co/mradermacher/Hy-MT2-1.8B-i1-GGUF/resolve/main/$FILE_NAME"
         private const val MIN_SIZE_BYTES = 900L * 1024L * 1024L
     }
 

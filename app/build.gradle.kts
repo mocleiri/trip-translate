@@ -112,17 +112,6 @@ android {
             // Keep native libraries uncompressed so Android can mmap them using
             // the device's 16 KB page size.
             useLegacyPackaging = true
-            // ggml builds several ARM CPU variants. On Snapdragon devices the
-            // runtime scorer can select an unstable fused variant, so package
-            // only the portable/runtime-selected backend and avoid duplicates.
-            excludes += setOf(
-                "**/libggml-cpu-android_armv8.0_1.so",
-                "**/libggml-cpu-android_armv8.2_1.so",
-                "**/libggml-cpu-android_armv8.6_1.so",
-                "**/libggml-cpu-android_armv9.0_1.so",
-                "**/libggml-cpu-android_armv9.2_1.so",
-                "**/libggml-cpu-android_armv9.2_2.so",
-            )
         }
     }
 }

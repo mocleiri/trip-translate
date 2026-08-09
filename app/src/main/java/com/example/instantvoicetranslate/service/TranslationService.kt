@@ -27,13 +27,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -49,8 +47,6 @@ class TranslationService : Service() {
         const val EXTRA_PROJECTION_RESULT_CODE = "projection_result_code"
         const val EXTRA_PROJECTION_DATA = "projection_data"
         private const val NOTIFICATION_ID = 1
-        /** Maximum number of concurrent translation requests. */
-        private const val MAX_CONCURRENT_TRANSLATIONS = 3
     }
 
     @Inject lateinit var audioCaptureManager: AudioCaptureManager
@@ -65,25 +61,6 @@ class TranslationService : Service() {
     private var pipelineJob: Job? = null
     private var isPaused = false
     private var currentAudioSource = AudioCaptureManager.Source.MICROPHONE
-
-    /**
-     * Monotonically increasing segment counter.
-     * Used to ensure translations are sent to TTS in the correct order
-     * even when translated in parallel.
-     */
-    private val segmentCounter = AtomicLong(0)
-
-    /**
-     * Ordered delivery buffer for TTS.
-     *
-     * Translations complete out-of-order (parallel HTTP), but TTS must
-     * receive them sequentially. Completed translations are stored here
-     * keyed by their sequence number. A flush routine sends all
-     * consecutive ready segments to TTS starting from [nextTtsSeqNum].
-     */
-    private val translationBuffer = ConcurrentHashMap<Long, String>()
-    private val nextTtsSeqNum = AtomicLong(0)
-    private val ttsFlushLock = Any()
 
     /** Last translated segment, used as context for the next translation. */
     @Volatile
@@ -153,10 +130,7 @@ class TranslationService : Service() {
             audioCaptureManager.setMediaProjection(projection)
         }
 
-        // Reset ordering state and clear previous results for this session
-        segmentCounter.set(0)
-        translationBuffer.clear()
-        nextTtsSeqNum.set(0)
+        // Reset state and clear previous results for this session
         lastTranslatedSegment = null
         uiState.clearTexts()
         uiState.setError(null)
@@ -229,56 +203,47 @@ class TranslationService : Service() {
                     }
                 }
 
-                // Collect final segments -> translate in PARALLEL -> TTS -> UI
-                // Each segment gets its own coroutine for translation,
-                // so a slow network call does not block subsequent segments.
+                // Collect final segments -> sequential translation queue -> TTS -> UI
+                // A sequential channel guarantees:
+                // 1. Context snapshot accuracy (lastTranslatedSegment is strictly sequential)
+                // 2. 100% KV cache hit rate for prompt prefix caching in LlamaCppEngine
+                // 3. No thread contention or out-of-order TTS delivery races
                 launch {
-                    // Limit concurrent HTTP translation requests
-                    val translationSemaphore = Semaphore(MAX_CONCURRENT_TRANSLATIONS)
+                    val translationChannel = kotlinx.coroutines.channels.Channel<String>(capacity = kotlinx.coroutines.channels.Channel.BUFFERED)
 
-                    speechRecognizer.recognizedSegments.collect { segment ->
-                        if (isPaused) return@collect
+                    // Producer: collect recognized speech segments
+                    launch {
+                        speechRecognizer.recognizedSegments.collect { segment ->
+                            if (!isPaused && segment.isNotBlank()) {
+                                uiState.updateOriginal(segment)
+                                Log.i(TAG, "Translation queued inputChars=${segment.length}")
+                                translationChannel.send(segment)
+                            }
+                        }
+                    }
 
-                        // Assign a monotonic sequence number to preserve ordering
-                        val seqNum = segmentCounter.getAndIncrement()
-
-                        // Show original text immediately (no waiting for translation)
-                        uiState.updateOriginal(segment)
-                        Log.i(TAG, "Translation queued seq=$seqNum inputChars=${segment.length}")
-
+                    // Consumer: sequentially translate and speak
+                    for (segment in translationChannel) {
+                        if (isPaused) continue
                         val srcLang = settings.sourceLanguage
                         val tgtLang = settings.targetLanguage
-
-                        // Capture context snapshot before launching parallel coroutine
                         val contextSegment = lastTranslatedSegment
+                        val startedAt = SystemClock.elapsedRealtime()
 
-                        // Launch translation in a separate coroutine (parallel)
-                        launch {
-                            translationSemaphore.acquire()
-                            try {
-                                val startedAt = SystemClock.elapsedRealtime()
-                                Log.i(TAG, "Translation dispatch seq=$seqNum")
-                                val result = activeTranslator.translate(
-                                    segment, srcLang, tgtLang, contextSegment
-                                )
-                                result.onSuccess { translated ->
-                                    Log.i(TAG, "Translation result seq=$seqNum outputChars=${translated.length} durationMs=${SystemClock.elapsedRealtime() - startedAt}")
-                                    lastTranslatedSegment = translated
-                                    uiState.updateTranslated(translated)
-                                    if (settings.autoSpeak) {
-                                        // Buffer translation and flush in order.
-                                        // Parallel translations finish out-of-order,
-                                        // but TTS must receive them sequentially.
-                                        translationBuffer[seqNum] = translated
-                                        flushTtsBuffer()
-                                    }
-                                }.onFailure { error ->
-                                    Log.e(TAG, "Translation failed seq=$seqNum durationMs=${SystemClock.elapsedRealtime() - startedAt}", error)
-                                    uiState.setError("Translation failed: ${error.message}")
-                                }
-                            } finally {
-                                translationSemaphore.release()
+                        val result = activeTranslator.translate(
+                            segment, srcLang, tgtLang, contextSegment
+                        )
+                        result.onSuccess { translated ->
+                            Log.i(TAG, "Translation result outputChars=${translated.length} durationMs=${SystemClock.elapsedRealtime() - startedAt}")
+                            lastTranslatedSegment = translated
+                            uiState.updateTranslated(translated)
+                            uiState.completeSegment(segment, translated)
+                            if (settings.autoSpeak) {
+                                ttsEngine.speak(translated)
                             }
+                        }.onFailure { error ->
+                            Log.e(TAG, "Translation failed durationMs=${SystemClock.elapsedRealtime() - startedAt}", error)
+                            uiState.setError("Translation failed: ${error.message}")
                         }
                     }
                 }
@@ -290,36 +255,16 @@ class TranslationService : Service() {
         }
     }
 
-    /**
-     * Send all consecutive ready translations to TTS in order.
-     *
-     * Example: if nextTtsSeqNum=0 and buffer has {0→"a", 2→"c"},
-     * this sends "a" to TTS, advances to 1, then stops (1 not ready yet).
-     * When segment 1 arrives later, it sends "b" then "c" in one flush.
-     */
-    private fun flushTtsBuffer() {
-        synchronized(ttsFlushLock) {
-            while (true) {
-                val next = nextTtsSeqNum.get()
-                val text = translationBuffer.remove(next) ?: break
-                ttsEngine.speak(text)
-                nextTtsSeqNum.incrementAndGet()
-            }
-        }
-    }
-
     private fun stopPipeline() {
-        pipelineJob?.cancel()
-        pipelineJob = null
+        // Finish translations that were already recognized. Cancelling this
+        // job here used to discard the active request and queued segments.
         speechRecognizer.stopRecognition()
         audioCaptureManager.stopCapture()
         audioCaptureManager.releaseMediaProjection()
         audioCaptureManager.diagnostics = null
         ttsEngine.stop()
-        translationBuffer.clear()
         uiState.setRunning(false)
         stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
     }
 
     private fun pausePipeline() {

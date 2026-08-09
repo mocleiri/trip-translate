@@ -62,6 +62,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.instantvoicetranslate.R
 import com.example.instantvoicetranslate.audio.AudioCaptureManager
 import com.example.instantvoicetranslate.data.ModelStatus
+import com.example.instantvoicetranslate.data.TranslationUiState
 import com.example.instantvoicetranslate.ui.utils.LanguageUtils
 import com.example.instantvoicetranslate.ui.viewmodel.MainViewModel
 
@@ -74,8 +75,7 @@ fun MainScreen(
     val isStarting by viewModel.isStarting.collectAsStateWithLifecycle()
     val isRunning by viewModel.isRunning.collectAsStateWithLifecycle()
     val partialText by viewModel.partialText.collectAsStateWithLifecycle()
-    val originalText by viewModel.originalText.collectAsStateWithLifecycle()
-    val translatedText by viewModel.translatedText.collectAsStateWithLifecycle()
+    val segments by viewModel.segments.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
     val modelStatus by viewModel.modelStatus.collectAsStateWithLifecycle()
     val isTranslationModelLoading by viewModel.isTranslationModelLoading.collectAsStateWithLifecycle()
@@ -320,32 +320,11 @@ fun MainScreen(
                 ModelStatus.Ready -> { /* Ready, no card needed */ }
             }
 
-            // --- Text sections (each scrollable, fill remaining space equally) ---
-
-            // Translation (always visible)
-            TextSection(
-                label = stringResource(R.string.label_translation),
-                text = translatedText,
-                placeholder = stringResource(R.string.placeholder_translation),
-                textStyle = MaterialTheme.typography.headlineSmall,
-                textColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
+            SegmentHistory(
+                segments = segments,
+                showOriginal = settings.showOriginalText,
                 modifier = Modifier.weight(1f),
             )
-
-            // Original text
-            if (settings.showOriginalText) {
-                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                TextSection(
-                    label = stringResource(R.string.label_original),
-                    text = originalText,
-                    placeholder = stringResource(R.string.placeholder_ellipsis),
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic),
-                    textColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-            }
 
             // Partial ASR
             if (settings.showPartialText) {
@@ -388,6 +367,65 @@ fun MainScreen(
             }
 
             Spacer(modifier = Modifier.height(80.dp)) // Space for FAB
+        }
+    }
+}
+
+@Composable
+private fun SegmentHistory(
+    segments: List<TranslationUiState.Segment>,
+    showOriginal: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val scrollState = rememberScrollState()
+    LaunchedEffect(segments.size, segments.lastOrNull()?.translation) {
+        scrollState.animateScrollTo(scrollState.maxValue)
+    }
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            Text(
+                text = stringResource(R.string.label_translation),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.6f),
+                modifier = Modifier.padding(start = 12.dp, top = 8.dp, end = 12.dp),
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(scrollState)
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (segments.isEmpty()) {
+                    Text(
+                        stringResource(R.string.placeholder_translation),
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.4f),
+                    )
+                }
+                segments.forEach { segment ->
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            if (showOriginal) {
+                                Text(
+                                    segment.source,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
+                            }
+                            Text(
+                                segment.translation ?: "Translating…",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = if (segment.translation == null) MaterialTheme.colorScheme.onSurfaceVariant
+                                else MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

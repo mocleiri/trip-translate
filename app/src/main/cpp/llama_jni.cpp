@@ -5,12 +5,21 @@
 
 #include <algorithm>
 #include <chrono>
-#include <sys/stat.h>
+#include <mutex>
 #include <string>
+#include <string_view>
+#include <sys/stat.h>
 #include <vector>
 
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "llama-android", __VA_ARGS__)
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "llama-android", __VA_ARGS__)
+
+static std::once_flag g_backend_init_flag;
+static void init_llama_backend_once() {
+    std::call_once(g_backend_init_flag, []() {
+        llama_backend_init();
+    });
+}
 
 static void llama_android_log(ggml_log_level level, const char * text, void *) {
     if (!text) return;
@@ -18,6 +27,21 @@ static void llama_android_log(ggml_log_level level, const char * text, void *) {
             ? ANDROID_LOG_ERROR
             : level == GGML_LOG_LEVEL_WARN ? ANDROID_LOG_WARN : ANDROID_LOG_INFO;
     __android_log_print(priority, "llama-android", "%s", text);
+}
+
+static bool is_eog_token(const llama_vocab * vocab, llama_token token, const char * piece, size_t piece_len) {
+    if (llama_vocab_is_eog(vocab, token)) return true;
+    if (llama_vocab_is_control(vocab, token)) return true;
+    if (token == llama_vocab_eos(vocab) || token == llama_vocab_eot(vocab)) return true;
+    if (piece != nullptr && piece_len > 0) {
+        std::string_view sv(piece, piece_len);
+        if (sv.find("<｜") != std::string_view::npos ||
+            sv.find("<\uff5c") != std::string_view::npos ||
+            sv.find("<|") != std::string_view::npos) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static void log_backend_inventory() {
@@ -83,7 +107,7 @@ Java_com_example_instantvoicetranslate_translation_LlamaCppEngine_nativeLoad(
     llama_log_set(llama_android_log, nullptr);
 
     const std::string native_lib_path = jstring_to_string(env, native_lib_dir);
-    llama_backend_init();
+    init_llama_backend_once();
     // Initialize the registry before loading the packaged dynamically-linked
     // CPU backend libraries. Loading them before backend init leaves the
     // registry empty and causes llama.cpp to report "no backends are loaded".
@@ -105,26 +129,24 @@ Java_com_example_instantvoicetranslate_translation_LlamaCppEngine_nativeLoad(
     if (!engine->model) {
         LOGE("model load failed path=%s", model_path.c_str());
         delete engine;
-        llama_backend_free();
         return 0;
     }
 
     auto context_params = llama_context_default_params();
     context_params.n_ctx = static_cast<uint32_t>(std::max(256, context_size));
-    // Translation prompts are short. A 128-token prompt batch handles four
-    // ordinary translation prompts while avoiding a large, unnecessary graph
-    // reservation for the whole 2K context.
-    context_params.n_batch = std::min<uint32_t>(128, context_params.n_ctx);
-    context_params.n_ubatch = std::min<uint32_t>(32, context_params.n_batch);
+    // S25 FE ARMv9 NEON/SVE2 vector pipelines achieve higher arithmetic intensity
+    // with larger micro-batches during prompt evaluation.
+    context_params.n_batch = std::min<uint32_t>(512, context_params.n_ctx);
+    context_params.n_ubatch = std::min<uint32_t>(128, context_params.n_batch);
+    context_params.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_ENABLED;
     context_params.n_threads = std::max(1, threads);
     context_params.n_threads_batch = std::max(1, prompt_threads);
     engine->context = llama_init_from_model(engine->model, context_params);
     if (!engine->context) {
-        LOGE("context init failed context=%d batch=%u threads=%d",
-             context_size, context_params.n_batch, context_params.n_threads);
+        LOGE("context init failed context=%d batch=%u ubatch=%u threads=%d",
+             context_size, context_params.n_batch, context_params.n_ubatch, context_params.n_threads);
         llama_model_free(engine->model);
         delete engine;
-        llama_backend_free();
         return 0;
     }
     LOGI("model load success context=%u batch=%u ubatch=%u decode_threads=%d prompt_threads=%d",
@@ -186,11 +208,12 @@ Java_com_example_instantvoicetranslate_translation_LlamaCppEngine_nativeGenerate
     const auto generation_decode_started_at = std::chrono::steady_clock::now();
     auto next_batch = llama_batch_init(1, 0, 1);
     for (int i = 0; i < limit; ++i) {
-        llama_token token = llama_sampler_sample(sampler, engine->context, -1);
-        if (llama_vocab_is_eog(vocab, token)) break;
+        const llama_token token = llama_sampler_sample(sampler, engine->context, -1);
         char piece[512];
         const int length = llama_token_to_piece(vocab, token, piece, sizeof(piece), 0, false);
-        if (length > 0) output.append(piece, static_cast<size_t>(length));
+        const size_t piece_len = length > 0 ? static_cast<size_t>(length) : 0;
+        if (is_eog_token(vocab, token, piece, piece_len)) break;
+        if (piece_len > 0) output.append(piece, piece_len);
         llama_sampler_accept(sampler, token);
         ++generated_tokens;
         next_batch.token[0] = token;
@@ -274,10 +297,11 @@ Java_com_example_instantvoicetranslate_translation_LlamaCppEngine_nativeGenerate
     const auto generation_started_at = std::chrono::steady_clock::now();
     for (int index = 0; index < limit; ++index) {
         const llama_token token = llama_sampler_sample(sampler, engine->context, -1);
-        if (llama_vocab_is_eog(vocab, token)) break;
         char piece[512];
         const int length = llama_token_to_piece(vocab, token, piece, sizeof(piece), 0, false);
-        if (length > 0) output.append(piece, static_cast<size_t>(length));
+        const size_t piece_len = length > 0 ? static_cast<size_t>(length) : 0;
+        if (is_eog_token(vocab, token, piece, piece_len)) break;
+        if (piece_len > 0) output.append(piece, piece_len);
         llama_sampler_accept(sampler, token);
         ++generated_tokens;
         next_batch.token[0] = token;
@@ -321,8 +345,7 @@ Java_com_example_instantvoicetranslate_translation_LlamaCppEngine_nativeFree(
         JNIEnv *, jobject, jlong handle) {
     auto * engine = reinterpret_cast<Engine *>(handle);
     if (!engine) return;
-    llama_free(engine->context);
-    llama_model_free(engine->model);
+    if (engine->context) llama_free(engine->context);
+    if (engine->model) llama_model_free(engine->model);
     delete engine;
-    llama_backend_free();
 }

@@ -57,6 +57,7 @@ class MainViewModel @Inject constructor(
     val partialText: StateFlow<String> = translationUiState.partialText
     val originalText: StateFlow<String> = translationUiState.originalText
     val translatedText: StateFlow<String> = translationUiState.translatedText
+    val segments = translationUiState.segments
     val error: StateFlow<String?> = translationUiState.error
     val modelStatus: StateFlow<ModelStatus> = hyMt2ModelManager.status
         .map { status ->

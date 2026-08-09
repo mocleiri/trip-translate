@@ -14,6 +14,7 @@ import javax.inject.Singleton
  */
 @Singleton
 class TranslationUiState @Inject constructor() {
+    data class Segment(val source: String, val translation: String? = null)
 
     companion object {
         /** Maximum number of recent segments to keep visible. */
@@ -34,6 +35,9 @@ class TranslationUiState @Inject constructor() {
 
     private val _translatedText = MutableStateFlow("")
     val translatedText: StateFlow<String> = _translatedText.asStateFlow()
+
+    private val _segments = MutableStateFlow<List<Segment>>(emptyList())
+    val segments: StateFlow<List<Segment>> = _segments.asStateFlow()
 
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
@@ -58,6 +62,7 @@ class TranslationUiState @Inject constructor() {
             }
             _originalText.value = originalHistory.joinToString("\n")
         }
+        _segments.value = (_segments.value + Segment(source = text)).takeLast(MAX_HISTORY_LINES)
     }
 
     /**
@@ -70,6 +75,16 @@ class TranslationUiState @Inject constructor() {
                 translatedHistory.removeAt(0)
             }
             _translatedText.value = translatedHistory.joinToString("\n")
+        }
+    }
+
+    /** Completes the earliest still-pending row for this recognized segment. */
+    fun completeSegment(source: String, translation: String) {
+        val index = _segments.value.indexOfFirst { it.translation == null && it.source == source }
+        if (index >= 0) {
+            _segments.value = _segments.value.toMutableList().also { rows ->
+                rows[index] = rows[index].copy(translation = translation)
+            }
         }
     }
 
@@ -94,6 +109,7 @@ class TranslationUiState @Inject constructor() {
         _translatedText.value = ""
         synchronized(originalHistory) { originalHistory.clear() }
         synchronized(translatedHistory) { translatedHistory.clear() }
+        _segments.value = emptyList()
     }
 
     fun setError(message: String?) {

@@ -32,11 +32,13 @@ class LlamaCppEngine @Inject constructor(
         get() = engineLock.withLock { nativeHandle != 0L }
 
     /**
-     * The S25 FE has ten CPU cores. Six inference threads gives the CPU backend
-     * enough parallelism without competing as aggressively with the UI and ASR
-     * threads. Prompt evaluation uses the same count independently of decoding.
+     * The S25 FE has 6 performance cores (1x Cortex-X4 + 5x Cortex-A720) and 4
+     * efficiency cores (Cortex-A520). Using 4 threads for token generation
+     * (decode) avoids synchronization stalls on the slower Little cores while
+     * leaving cores free for ASR, TTS, and UI. Prompt evaluation uses 6 performance
+     * threads for compute-intensive batch processing.
      */
-    fun load(modelFile: File, contextSize: Int = 2048, threads: Int = 6, promptThreads: Int = 6) {
+    fun load(modelFile: File, contextSize: Int = 2048, threads: Int = 4, promptThreads: Int = 6) {
         engineLock.withLock {
             require(modelFile.isFile) { "GGUF model does not exist: ${modelFile.absolutePath}" }
             loadNativeLibrary()

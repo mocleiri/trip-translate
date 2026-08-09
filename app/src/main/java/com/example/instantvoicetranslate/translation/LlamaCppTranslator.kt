@@ -41,14 +41,20 @@ class LlamaCppTranslator @Inject constructor(
                     load(modelFile)
                     _isAvailable.value = true
                 }
-                val prompt = buildPrompt(text, from, to, previousTranslation)
-                engine.generateWithCachedPrefix(prompt.prefix, prompt.suffix)
-                    .trim()
+                val prompt = buildPrompt(text, from, to)
+                // Speech segments are short sentences. A bounded response keeps
+                // a missed end-of-generation token from blocking the queue for
+                // 256 tokens (over 40 seconds on-device).
+                val raw = engine.generateWithCachedPrefix(prompt.prefix, prompt.suffix, MAX_TRANSLATION_TOKENS)
+                cleanTranslationOutput(raw)
                     .also { check(it.isNotBlank()) { "llama.cpp returned an empty translation" } }
             }
         }
         result.onSuccess { translation ->
-            Log.i(TAG, "Translation complete outputChars=${translation.length} durationMs=${SystemClock.elapsedRealtime() - startedAt}")
+            Log.i(
+                TAG,
+                "Translation complete outputChars=${translation.length} durationMs=${SystemClock.elapsedRealtime() - startedAt} output=$translation"
+            )
         }.onFailure { error ->
             Log.e(TAG, "Translation failed durationMs=${SystemClock.elapsedRealtime() - startedAt}", error)
         }
@@ -60,13 +66,13 @@ class LlamaCppTranslator @Inject constructor(
         _isAvailable.value = false
     }
 
-    private fun buildPrompt(text: String, from: String, to: String, previous: String?): PromptParts {
-        val context = previous?.takeIf { it.isNotBlank() }?.let {
-            "\nPrevious translation: $it"
-        }.orEmpty()
+    private fun buildPrompt(text: String, from: String, to: String): PromptParts {
+        // Each spoken phrase is translated independently. Including the last
+        // result here changes the prompt prefix on every request and prevents
+        // the native KV-prefix cache from being reused.
         val instruction = "Translate the following ${displayLanguage(from)} text into " +
             "${displayLanguage(to)}. Output only the translated result without any additional " +
-            "explanation.$context\n\n"
+            "explanation.\n\n"
         return PromptParts(
             prefix = "$HY_BEGIN$HY_USER$instruction",
             suffix = "$text$HY_ASSISTANT",
@@ -93,11 +99,30 @@ class LlamaCppTranslator @Inject constructor(
         else -> error("Unsupported language: $language")
     }
 
+    private fun cleanTranslationOutput(raw: String): String {
+        var text = raw.trim()
+        for (tag in listOf(HY_BEGIN, HY_USER, HY_ASSISTANT, "<｜", "<\uFF5C", "<|")) {
+            val idx = text.indexOf(tag)
+            if (idx != -1) {
+                text = text.substring(0, idx).trim()
+            }
+        }
+        val newlineIdx = text.indexOf('\n')
+        if (newlineIdx != -1) {
+            val firstLine = text.substring(0, newlineIdx).trim()
+            if (firstLine.isNotBlank()) {
+                text = firstLine
+            }
+        }
+        return text
+    }
+
     private companion object {
         const val TAG = "LlamaCppTranslator"
         const val HY_BEGIN = "<\uFF5Chy_begin\u2581of\u2581sentence\uFF5C>"
         const val HY_USER = "<\uFF5Chy_User\uFF5C>"
         const val HY_ASSISTANT = "<\uFF5Chy_Assistant\uFF5C>"
+        const val MAX_TRANSLATION_TOKENS = 32
     }
 
     private data class PromptParts(val prefix: String, val suffix: String)
