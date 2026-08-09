@@ -329,6 +329,105 @@ Java_com_example_instantvoicetranslate_translation_LlamaCppEngine_nativeGenerate
     return env->NewStringUTF(output.c_str());
 }
 
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_example_instantvoicetranslate_translation_LlamaCppEngine_nativeGenerateWithCachedPrefixStream(
+        JNIEnv * env, jobject, jlong handle, jstring prefix, jstring suffix, jint max_tokens, jobject callback) {
+    auto * engine = reinterpret_cast<Engine *>(handle);
+    if (!engine || !engine->model || !engine->context) return env->NewStringUTF("");
+
+    const auto * vocab = llama_model_get_vocab(engine->model);
+    const std::string prefix_text = jstring_to_string(env, prefix);
+    const std::string suffix_text = jstring_to_string(env, suffix);
+    const int limit = std::max(1, static_cast<int>(max_tokens));
+    const int token_capacity = static_cast<int>(llama_n_ctx(engine->context)) - limit;
+    if (token_capacity <= 0) return native_error(env, "maxTokens must be smaller than the llama context size");
+
+    std::vector<llama_token> prefix_tokens(static_cast<size_t>(token_capacity));
+    const int prefix_count = llama_tokenize(vocab, prefix_text.c_str(), static_cast<int>(prefix_text.size()),
+                                            prefix_tokens.data(), token_capacity, false, true);
+    if (prefix_count <= 0) return native_error(env, "failed to tokenize the cached prompt prefix");
+    prefix_tokens.resize(static_cast<size_t>(prefix_count));
+
+    std::vector<llama_token> suffix_tokens(static_cast<size_t>(token_capacity - prefix_count));
+    const int suffix_count = llama_tokenize(vocab, suffix_text.c_str(), static_cast<int>(suffix_text.size()),
+                                            suffix_tokens.data(), token_capacity - prefix_count, false, true);
+    if (suffix_count <= 0) return native_error(env, "prompt suffix exceeds the llama context size");
+    suffix_tokens.resize(static_cast<size_t>(suffix_count));
+
+    const auto started_at = std::chrono::steady_clock::now();
+    const bool cache_hit = engine->cached_prefix == prefix_text && engine->cached_prefix_tokens == prefix_count;
+    const auto prefix_started_at = std::chrono::steady_clock::now();
+    if (cache_hit) {
+        if (!llama_memory_seq_rm(llama_get_memory(engine->context), 0, prefix_count, -1)) {
+            return native_error(env, "failed to clear the previous prompt suffix from the KV cache");
+        }
+    } else {
+        llama_memory_clear(llama_get_memory(engine->context), true);
+        if (!decode_tokens(engine, prefix_tokens, 0, false)) {
+            return native_error(env, "llama failed to decode the prompt prefix");
+        }
+        engine->cached_prefix = prefix_text;
+        engine->cached_prefix_tokens = prefix_count;
+    }
+    const auto prefix_decode_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - prefix_started_at).count();
+
+    const auto suffix_started_at = std::chrono::steady_clock::now();
+    if (!decode_tokens(engine, suffix_tokens, prefix_count, true)) {
+        return native_error(env, "llama failed to decode the prompt suffix");
+    }
+    const auto suffix_decode_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - suffix_started_at).count();
+
+    jclass callback_class = callback ? env->GetObjectClass(callback) : nullptr;
+    jmethodID on_token_mid = callback_class ? env->GetMethodID(callback_class, "onToken", "(Ljava/lang/String;)V") : nullptr;
+
+    auto * sampler = llama_sampler_init_greedy();
+    std::string output;
+    int generated_tokens = 0;
+    auto next_batch = llama_batch_init(1, 0, 1);
+    const auto generation_started_at = std::chrono::steady_clock::now();
+    for (int index = 0; index < limit; ++index) {
+        const llama_token token = llama_sampler_sample(sampler, engine->context, -1);
+        char piece[512];
+        const int length = llama_token_to_piece(vocab, token, piece, sizeof(piece), 0, false);
+        const size_t piece_len = length > 0 ? static_cast<size_t>(length) : 0;
+        if (is_eog_token(vocab, token, piece, piece_len)) break;
+        if (piece_len > 0) {
+            output.append(piece, piece_len);
+            if (callback && on_token_mid) {
+                jstring jpiece = env->NewStringUTF(std::string(piece, piece_len).c_str());
+                env->CallVoidMethod(callback, on_token_mid, jpiece);
+                env->DeleteLocalRef(jpiece);
+            }
+        }
+        llama_sampler_accept(sampler, token);
+        ++generated_tokens;
+        next_batch.token[0] = token;
+        next_batch.pos[0] = prefix_count + suffix_count + index;
+        next_batch.n_seq_id[0] = 1;
+        next_batch.seq_id[0][0] = 0;
+        next_batch.logits[0] = true;
+        next_batch.n_tokens = 1;
+        if (llama_decode(engine->context, next_batch) != 0) {
+            llama_batch_free(next_batch);
+            llama_sampler_free(sampler);
+            return native_error(env, "llama failed while generating a response");
+        }
+    }
+    llama_batch_free(next_batch);
+    llama_sampler_free(sampler);
+    const auto generation_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - generation_started_at).count();
+    const auto duration_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - started_at).count();
+    LOGI("cached generation stream cache_hit=%s prefix_tokens=%d suffix_tokens=%d output_chars=%zu generated_tokens=%d prefix_decode_ms=%lld suffix_decode_ms=%lld generation_decode_ms=%lld duration_ms=%lld",
+         cache_hit ? "true" : "false", prefix_count, suffix_count, output.size(), generated_tokens,
+         static_cast<long long>(prefix_decode_ms), static_cast<long long>(suffix_decode_ms),
+         static_cast<long long>(generation_ms), static_cast<long long>(duration_ms));
+    return env->NewStringUTF(output.c_str());
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_com_example_instantvoicetranslate_translation_LlamaCppEngine_nativeReset(
         JNIEnv *, jobject, jlong handle) {

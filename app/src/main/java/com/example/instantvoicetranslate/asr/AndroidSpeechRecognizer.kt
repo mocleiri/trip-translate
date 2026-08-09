@@ -20,6 +20,8 @@ import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
+import android.media.AudioManager
+
 /** Adapter for Android's on-device/installed speech recognition service. */
 @Singleton
 class AndroidSpeechRecognizer @Inject constructor(
@@ -46,7 +48,9 @@ class AndroidSpeechRecognizer @Inject constructor(
 
     private var recognizer: PlatformSpeechRecognizer? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     @Volatile private var listening = false
+    @Volatile private var isMutedForRestart = false
 
     override suspend fun initialize(modelDir: String, language: String) {
         withContext(Dispatchers.Main.immediate) {
@@ -71,6 +75,8 @@ class AndroidSpeechRecognizer @Inject constructor(
         mainHandler.post {
             listening = true
             _partialText.value = ""
+            // The initial start recognition allows the system confirmation beep
+            restoreBeepVolume()
             try {
                 speechRecognizer.startListening(
                     Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -89,12 +95,14 @@ class AndroidSpeechRecognizer @Inject constructor(
 
     override fun stopRecognition() {
         listening = false
+        restoreBeepVolume()
         mainHandler.post { recognizer?.stopListening() }
         _partialText.value = ""
     }
 
     override fun release() {
         listening = false
+        restoreBeepVolume()
         mainHandler.post {
             recognizer?.destroy()
             recognizer = null
@@ -104,7 +112,10 @@ class AndroidSpeechRecognizer @Inject constructor(
     }
 
     private val listener = object : RecognitionListener {
-        override fun onReadyForSpeech(params: Bundle?) = Unit
+        override fun onReadyForSpeech(params: Bundle?) {
+            // Restore audio stream volume shortly after recognition loop has started
+            mainHandler.postDelayed({ restoreBeepVolume() }, 100L)
+        }
         override fun onBeginningOfSpeech() = Unit
         override fun onRmsChanged(rmsdB: Float) = Unit
         override fun onBufferReceived(buffer: ByteArray?) = Unit
@@ -124,6 +135,7 @@ class AndroidSpeechRecognizer @Inject constructor(
         override fun onError(error: Int) {
             Log.w(TAG, "Speech recognition error: $error")
             _partialText.value = ""
+            restoreBeepVolume()
             val delay = if (error == PlatformSpeechRecognizer.ERROR_NO_MATCH) {
                 NO_MATCH_RESTART_DELAY_MS
             } else {
@@ -139,6 +151,8 @@ class AndroidSpeechRecognizer @Inject constructor(
         if (!listening) return
         mainHandler.postDelayed({
             if (!listening) return@postDelayed
+            // Mute before background restart so periodic earcons are suppressed
+            muteBeepForRestart()
             recognizer?.startListening(
                 Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -147,7 +161,33 @@ class AndroidSpeechRecognizer @Inject constructor(
                     putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
                 },
             )
+            // Safety timeout to guarantee unmuting even if onReadyForSpeech is delayed
+            mainHandler.postDelayed({ restoreBeepVolume() }, 1200L)
         }, delayMs)
+    }
+
+    private fun muteBeepForRestart() {
+        if (isMutedForRestart) return
+        try {
+            audioManager?.let { am ->
+                am.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_MUTE, 0)
+                isMutedForRestart = true
+            }
+        } catch (error: Throwable) {
+            Log.w(TAG, "Could not mute stream for ASR restart", error)
+        }
+    }
+
+    private fun restoreBeepVolume() {
+        if (!isMutedForRestart) return
+        try {
+            audioManager?.let { am ->
+                am.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_UNMUTE, 0)
+                isMutedForRestart = false
+            }
+        } catch (error: Throwable) {
+            Log.w(TAG, "Could not unmute stream after ASR restart", error)
+        }
     }
 
     private fun Bundle?.firstResult(): String =

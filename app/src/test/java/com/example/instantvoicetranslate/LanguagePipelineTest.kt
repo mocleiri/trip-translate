@@ -83,7 +83,8 @@ class LanguagePipelineTest {
             text: String,
             from: String,
             to: String,
-            previousTranslation: String?
+            previousTranslation: String?,
+            onToken: ((String) -> Unit)?
         ): Result<String> {
             calls.add(TranslateCall(text, from, to))
             return Result.success("translated: $text")

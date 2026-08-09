@@ -55,6 +55,10 @@ import com.example.instantvoicetranslate.ui.theme.ThemeMode
 import com.example.instantvoicetranslate.ui.utils.LanguageUtils
 import com.example.instantvoicetranslate.ui.viewmodel.SettingsViewModel
 
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material3.IconButtonDefaults
+import com.example.instantvoicetranslate.tts.TtsEngine
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
@@ -62,6 +66,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val availableVoices by viewModel.availableVoices.collectAsStateWithLifecycle()
 
     Scaffold(
         topBar = {
@@ -111,6 +116,16 @@ fun SettingsScreen(
 
             // TTS settings
             SectionHeader(stringResource(R.string.section_tts))
+
+            VoiceSelector(
+                label = stringResource(R.string.label_tts_voice),
+                selectedVoice = settings.ttsVoice,
+                voices = availableVoices,
+                onSelect = { viewModel.updateTtsVoice(it) },
+                onPreview = { viewModel.previewTtsVoice() },
+            )
+
+            Spacer(modifier = Modifier.height(4.dp))
 
             SliderSetting(
                 label = stringResource(R.string.label_speech_speed),
@@ -631,6 +646,75 @@ private fun ThemeSelector(
                         ThemeMode.LIGHT -> stringResource(R.string.theme_light)
                         ThemeMode.DARK -> stringResource(R.string.theme_dark)
                     }
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun VoiceSelector(
+    label: String,
+    selectedVoice: String,
+    voices: List<TtsEngine.TtsVoiceInfo>,
+    onSelect: (String) -> Unit,
+    onPreview: () -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val currentVoiceName = voices.firstOrNull { it.id == selectedVoice }?.displayName
+        ?: voices.firstOrNull { it.id.isEmpty() }?.displayName
+        ?: stringResource(R.string.tts_voice_default)
+
+    Column(modifier = Modifier.padding(vertical = 4.dp)) {
+        Text(label, style = MaterialTheme.typography.bodyMedium)
+        Spacer(modifier = Modifier.height(4.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            ExposedDropdownMenuBox(
+                expanded = expanded,
+                onExpandedChange = { expanded = it },
+                modifier = Modifier.weight(1f),
+            ) {
+                OutlinedTextField(
+                    value = currentVoiceName,
+                    onValueChange = {},
+                    readOnly = true,
+                    singleLine = true,
+                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+                    modifier = Modifier
+                        .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+                        .fillMaxWidth(),
+                )
+                ExposedDropdownMenu(
+                    expanded = expanded,
+                    onDismissRequest = { expanded = false },
+                ) {
+                    voices.forEach { voice ->
+                        DropdownMenuItem(
+                            text = { Text(voice.displayName) },
+                            onClick = {
+                                onSelect(voice.id)
+                                expanded = false
+                            },
+                            contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding,
+                        )
+                    }
+                }
+            }
+            IconButton(
+                onClick = onPreview,
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Filled.VolumeUp,
+                    contentDescription = stringResource(R.string.action_preview_voice)
                 )
             }
         }

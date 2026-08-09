@@ -19,6 +19,7 @@ import com.example.instantvoicetranslate.audio.AudioCaptureManager
 import com.example.instantvoicetranslate.data.ModelDownloader
 import com.example.instantvoicetranslate.data.SettingsRepository
 import com.example.instantvoicetranslate.data.TranslationUiState
+import com.example.instantvoicetranslate.data.history.TranslationHistoryRepository
 import com.example.instantvoicetranslate.translation.TextTranslator
 import com.example.instantvoicetranslate.tts.TtsEngine
 import dagger.hilt.android.AndroidEntryPoint
@@ -56,6 +57,7 @@ class TranslationService : Service() {
     @Inject lateinit var uiState: TranslationUiState
     @Inject lateinit var settingsRepository: SettingsRepository
     @Inject lateinit var modelDownloader: ModelDownloader
+    @Inject lateinit var translationHistoryRepository: TranslationHistoryRepository
 
     private val serviceScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     private var pipelineJob: Job? = null
@@ -184,6 +186,7 @@ class TranslationService : Service() {
                 ttsEngine.setSpeechRate(settings.ttsSpeed)
                 ttsEngine.setPitch(settings.ttsPitch)
                 ttsEngine.setVolume(settings.ttsVolume)
+                ttsEngine.setVoiceByName(settings.ttsVoice)
                 ttsEngine.setDuckingEnabled(settings.duckAudio)
 
                 uiState.setRunning(true)
@@ -222,23 +225,31 @@ class TranslationService : Service() {
                         }
                     }
 
-                    // Consumer: sequentially translate and speak
+                    // Consumer: sequentially translate and speak phrases one at a time
                     for (segment in translationChannel) {
                         if (isPaused) continue
-                        val srcLang = settings.sourceLanguage
-                        val tgtLang = settings.targetLanguage
+                        val currentSettings = settingsRepository.settings.first()
+                        val srcLang = currentSettings.sourceLanguage
+                        val tgtLang = currentSettings.targetLanguage
                         val contextSegment = lastTranslatedSegment
                         val startedAt = SystemClock.elapsedRealtime()
 
                         val result = activeTranslator.translate(
-                            segment, srcLang, tgtLang, contextSegment
+                            text = segment,
+                            from = srcLang,
+                            to = tgtLang,
+                            previousTranslation = contextSegment,
+                            onToken = { streamedText ->
+                                uiState.updateSegmentTranslation(segment, streamedText)
+                            }
                         )
                         result.onSuccess { translated ->
                             Log.i(TAG, "Translation result outputChars=${translated.length} durationMs=${SystemClock.elapsedRealtime() - startedAt}")
                             lastTranslatedSegment = translated
                             uiState.updateTranslated(translated)
                             uiState.completeSegment(segment, translated)
-                            if (settings.autoSpeak) {
+                            translationHistoryRepository.save(segment, translated, srcLang, tgtLang)
+                            if (currentSettings.autoSpeak) {
                                 ttsEngine.speak(translated)
                             }
                         }.onFailure { error ->

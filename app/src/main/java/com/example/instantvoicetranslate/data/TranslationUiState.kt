@@ -14,7 +14,11 @@ import javax.inject.Singleton
  */
 @Singleton
 class TranslationUiState @Inject constructor() {
-    data class Segment(val source: String, val translation: String? = null)
+    data class Segment(
+        val source: String,
+        val translation: String? = null,
+        val isComplete: Boolean = false,
+    )
 
     companion object {
         /** Maximum number of recent segments to keep visible. */
@@ -78,12 +82,22 @@ class TranslationUiState @Inject constructor() {
         }
     }
 
-    /** Completes the earliest still-pending row for this recognized segment. */
-    fun completeSegment(source: String, translation: String) {
-        val index = _segments.value.indexOfFirst { it.translation == null && it.source == source }
+    /** Updates the in-progress streamed translation for the matching source segment. */
+    fun updateSegmentTranslation(source: String, translation: String) {
+        val index = _segments.value.indexOfLast { it.source == source }
         if (index >= 0) {
             _segments.value = _segments.value.toMutableList().also { rows ->
                 rows[index] = rows[index].copy(translation = translation)
+            }
+        }
+    }
+
+    /** Completes the row for this recognized segment with the final translation. */
+    fun completeSegment(source: String, translation: String) {
+        val index = _segments.value.indexOfLast { it.source == source }
+        if (index >= 0) {
+            _segments.value = _segments.value.toMutableList().also { rows ->
+                rows[index] = rows[index].copy(translation = translation, isComplete = true)
             }
         }
     }

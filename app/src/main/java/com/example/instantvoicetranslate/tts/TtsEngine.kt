@@ -102,26 +102,19 @@ class TtsEngine @Inject constructor(
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {
                         _isSpeaking.value = true
-                        requestAudioFocus()
                     }
 
                     override fun onDone(utteranceId: String?) {
-                        _isSpeaking.value = false
-                        releaseAudioFocus()
                         currentDeferred?.complete(Unit)
                     }
 
                     @Deprecated("Deprecated in Java")
                     override fun onError(utteranceId: String?) {
-                        _isSpeaking.value = false
-                        releaseAudioFocus()
                         currentDeferred?.complete(Unit)
                     }
 
                     override fun onError(utteranceId: String?, errorCode: Int) {
                         Log.e(TAG, "TTS error: $errorCode")
-                        _isSpeaking.value = false
-                        releaseAudioFocus()
                         currentDeferred?.complete(Unit)
                     }
                 })
@@ -166,6 +159,85 @@ class TtsEngine @Inject constructor(
         tts?.setPitch(pitch.coerceIn(0.5f, 2.0f))
     }
 
+    data class TtsVoiceInfo(
+        val id: String,
+        val displayName: String,
+        val locale: String,
+        val isNetwork: Boolean = false,
+    )
+
+    fun getAvailableVoices(locale: Locale): List<TtsVoiceInfo> {
+        val targetLang = locale.language.lowercase()
+        val targetCountry = locale.country.lowercase()
+        val systemDefault = TtsVoiceInfo(id = "", displayName = "System Default", locale = locale.toLanguageTag())
+
+        val engine = tts ?: return listOf(systemDefault)
+        val matchedVoices = try {
+            engine.voices?.filter { voice ->
+                val vLocale = voice.locale
+                vLocale.language.equals(targetLang, ignoreCase = true) &&
+                    (targetCountry.isEmpty() || vLocale.country.isEmpty() || vLocale.country.equals(targetCountry, ignoreCase = true)) &&
+                    !voice.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
+            }?.sortedBy { it.name } ?: emptyList()
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to query TTS voices", e)
+            emptyList()
+        }
+
+        var voiceCounter = 1
+        val voiceInfos = matchedVoices.map { voice ->
+            val gender = when {
+                voice.features.any { it.contains("gender=male", ignoreCase = true) || it.contains("male", ignoreCase = true) } -> "Male"
+                voice.features.any { it.contains("gender=female", ignoreCase = true) || it.contains("female", ignoreCase = true) } -> "Female"
+                voice.name.contains("_m", ignoreCase = true) || voice.name.contains("-male", ignoreCase = true) -> "Male"
+                voice.name.contains("_f", ignoreCase = true) || voice.name.contains("-female", ignoreCase = true) -> "Female"
+                else -> null
+            }
+            val connection = if (voice.isNetworkConnectionRequired) "Online" else "Offline"
+            val label = buildString {
+                append("Voice $voiceCounter")
+                if (gender != null) append(" ($gender)")
+                append(" • $connection")
+            }
+            voiceCounter++
+            TtsVoiceInfo(
+                id = voice.name,
+                displayName = label,
+                locale = voice.locale.toLanguageTag(),
+                isNetwork = voice.isNetworkConnectionRequired,
+            )
+        }
+
+        return listOf(systemDefault) + voiceInfos
+    }
+
+    private var currentVoiceName: String = ""
+
+    fun setVoiceByName(voiceName: String) {
+        currentVoiceName = voiceName
+        val engine = tts ?: return
+        if (voiceName.isBlank()) {
+            return
+        }
+        try {
+            val targetVoice = engine.voices?.firstOrNull { it.name == voiceName }
+            if (targetVoice != null) {
+                engine.voice = targetVoice
+                Log.i(TAG, "Selected TTS voice: ${targetVoice.name}")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not set TTS voice: $voiceName", e)
+        }
+    }
+
+    fun preview(text: String, voiceName: String, rate: Float, pitch: Float, volume: Float) {
+        setSpeechRate(rate)
+        setPitch(pitch)
+        setVolume(volume)
+        setVoiceByName(voiceName)
+        speak(text)
+    }
+
     fun setVolume(vol: Float) {
         volume = vol.coerceIn(0.0f, 1.0f)
     }
@@ -197,6 +269,9 @@ class TtsEngine @Inject constructor(
             ) {
                 Log.e(TAG, "English TTS language is not available")
             }
+        }
+        if (currentVoiceName.isNotBlank()) {
+            setVoiceByName(currentVoiceName)
         }
     }
 
@@ -230,6 +305,7 @@ class TtsEngine @Inject constructor(
         }
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private fun startQueueProcessor() {
         queueScope?.cancel()
         val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
@@ -237,7 +313,16 @@ class TtsEngine @Inject constructor(
 
         scope.launch {
             for (text in speechQueue) {
-                speakAndWait(text)
+                requestAudioFocus()
+                _isSpeaking.value = true
+                try {
+                    speakAndWait(text)
+                } finally {
+                    if (speechQueue.isEmpty) {
+                        _isSpeaking.value = false
+                        releaseAudioFocus()
+                    }
+                }
             }
         }
     }
@@ -247,6 +332,11 @@ class TtsEngine @Inject constructor(
         val id = "utterance_${utteranceId.getAndIncrement()}"
         val deferred = CompletableDeferred<Unit>()
         currentDeferred = deferred
+
+        // Ensure voice is applied if specified
+        if (currentVoiceName.isNotBlank()) {
+            setVoiceByName(currentVoiceName)
+        }
 
         // QUEUE_ADD appends to the TTS queue — nothing is interrupted or lost.
         val params = Bundle().apply {

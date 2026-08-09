@@ -87,6 +87,10 @@ class LlamaCppEngine @Inject constructor(
         generateLocked(prompt, maxTokens)
     }
 
+    fun interface TokenCallback {
+        fun onToken(piece: String)
+    }
+
     /**
      * Keeps a fixed prompt prefix in the native KV cache. The suffix is still
      * an independent request: native code removes the previous suffix and its
@@ -96,6 +100,21 @@ class LlamaCppEngine @Inject constructor(
         check(nativeHandle != 0L) { "No llama.cpp model is loaded" }
         require(prefix.isNotBlank() && suffix.isNotBlank()) { "Prompt prefix and suffix must not be blank" }
         nativeGenerateWithCachedPrefix(nativeHandle, prefix, suffix, maxTokens)
+    }
+
+    /**
+     * Streams generated tokens in real-time via [onToken] while maintaining
+     * prompt prefix caching in the native KV cache.
+     */
+    fun generateWithCachedPrefixStream(
+        prefix: String,
+        suffix: String,
+        maxTokens: Int = 256,
+        onToken: (String) -> Unit,
+    ): String = engineLock.withLock {
+        check(nativeHandle != 0L) { "No llama.cpp model is loaded" }
+        require(prefix.isNotBlank() && suffix.isNotBlank()) { "Prompt prefix and suffix must not be blank" }
+        nativeGenerateWithCachedPrefixStream(nativeHandle, prefix, suffix, maxTokens, TokenCallback { onToken(it) })
     }
 
     private fun generateLocked(prompt: String, maxTokens: Int): String {
@@ -127,6 +146,13 @@ class LlamaCppEngine @Inject constructor(
         prefix: String,
         suffix: String,
         maxTokens: Int,
+    ): String
+    private external fun nativeGenerateWithCachedPrefixStream(
+        handle: Long,
+        prefix: String,
+        suffix: String,
+        maxTokens: Int,
+        callback: TokenCallback,
     ): String
     private external fun nativeReset(handle: Long)
     private external fun nativeFree(handle: Long)

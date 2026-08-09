@@ -31,6 +31,9 @@
     <string name="label_target_language">Target language</string>
     <string name="section_offline_translation">Offline Translation</string>
     <string name="section_tts">Text-to-Speech</string>
+    <string name="label_tts_voice">Voice profile</string>
+    <string name="tts_voice_default">System Default</string>
+    <string name="action_preview_voice">Preview voice</string>
     <string name="label_speech_speed">Speech speed</string>
     <string name="label_pitch">Pitch</string>
     <string name="label_auto_speak">Auto-speak translations</string>

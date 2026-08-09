@@ -51,7 +51,8 @@ class FreeTranslator @Inject constructor() : TextTranslator {
         text: String,
         from: String,
         to: String,
-        previousTranslation: String?
+        previousTranslation: String?,
+        onToken: ((String) -> Unit)?
     ): Result<String> {
         if (text.isBlank()) return Result.success("")
 

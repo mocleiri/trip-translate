@@ -17,9 +17,9 @@ class AppSettingsTest {
     }
 
     @Test
-    fun `default target language is RU`() {
+    fun `default target language is ZH`() {
         val settings = AppSettings()
-        assertEquals("ru", settings.targetLanguage)
+        assertEquals("zh", settings.targetLanguage)
     }
 
     @Test
@@ -75,5 +75,13 @@ class AppSettingsTest {
         val modified = original.copy(targetLanguage = "ja")
         assertEquals("en", modified.sourceLanguage)
         assertEquals("ja", modified.targetLanguage)
+    }
+
+    @Test
+    fun `default ttsVoice is empty and custom value is preserved`() {
+        val settings = AppSettings()
+        assertEquals("", settings.ttsVoice)
+        val custom = settings.copy(ttsVoice = "zh-cn-x-cce-local")
+        assertEquals("zh-cn-x-cce-local", custom.ttsVoice)
     }
 }

@@ -11,6 +11,8 @@ import com.example.instantvoicetranslate.data.AppSettings
 import com.example.instantvoicetranslate.data.ModelStatus
 import com.example.instantvoicetranslate.data.SettingsRepository
 import com.example.instantvoicetranslate.data.TranslationUiState
+import com.example.instantvoicetranslate.data.history.TranslationHistoryEntry
+import com.example.instantvoicetranslate.data.history.TranslationHistoryRepository
 import com.example.instantvoicetranslate.service.TranslationService
 import com.example.instantvoicetranslate.translation.HyMt2ModelManager
 import com.example.instantvoicetranslate.translation.LlamaCppEngine
@@ -44,6 +46,7 @@ class MainViewModel @Inject constructor(
     private val speechRecognizer: SpeechRecognizer,
     private val ttsEngine: TtsEngine,
     private val llamaCppEngine: LlamaCppEngine,
+    private val translationHistoryRepository: TranslationHistoryRepository,
 ) : AndroidViewModel(application) {
 
     companion object {
@@ -58,6 +61,8 @@ class MainViewModel @Inject constructor(
     val originalText: StateFlow<String> = translationUiState.originalText
     val translatedText: StateFlow<String> = translationUiState.translatedText
     val segments = translationUiState.segments
+    val translationHistory: StateFlow<List<TranslationHistoryEntry>> = translationHistoryRepository.entries
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val error: StateFlow<String?> = translationUiState.error
     val modelStatus: StateFlow<ModelStatus> = hyMt2ModelManager.status
         .map { status ->
@@ -112,7 +117,11 @@ class MainViewModel @Inject constructor(
             val ttsLocale = Locale.forLanguageTag(currentSettings.targetLanguage)
             if (!ttsEngine.isInitialized.value) {
                 Log.i(TAG, "Pre-initializing TTS for locale: $ttsLocale")
-                ttsEngine.initialize(ttsLocale)
+                ttsEngine.initialize(ttsLocale) {
+                    ttsEngine.setVoiceByName(currentSettings.ttsVoice)
+                }
+            } else {
+                ttsEngine.setVoiceByName(currentSettings.ttsVoice)
             }
 
             try {
@@ -207,6 +216,28 @@ class MainViewModel @Inject constructor(
             action = TranslationService.ACTION_STOP
         }
         application.startService(intent)
+    }
+
+    /** Replays a saved translation in the language it was originally translated into. */
+    fun speakHistory(entry: TranslationHistoryEntry) {
+        val current = settings.value
+        val targetLocale = Locale.forLanguageTag(entry.targetLanguage)
+        ttsEngine.initialize(targetLocale) {
+            ttsEngine.setSpeechRate(current.ttsSpeed)
+            ttsEngine.setPitch(current.ttsPitch)
+            ttsEngine.setVolume(current.ttsVolume)
+            if (entry.targetLanguage.equals(current.targetLanguage, ignoreCase = true)) {
+                ttsEngine.setVoiceByName(current.ttsVoice)
+            }
+            ttsEngine.speak(entry.translatedText)
+        }
+        ttsEngine.setSpeechRate(current.ttsSpeed)
+        ttsEngine.setPitch(current.ttsPitch)
+        ttsEngine.setVolume(current.ttsVolume)
+        if (entry.targetLanguage.equals(current.targetLanguage, ignoreCase = true)) {
+            ttsEngine.setVoiceByName(current.ttsVoice)
+        }
+        ttsEngine.speak(entry.translatedText)
     }
 
     fun updateAudioSource(source: AudioCaptureManager.Source) {

@@ -48,7 +48,10 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.clickable
@@ -63,8 +66,13 @@ import com.example.instantvoicetranslate.R
 import com.example.instantvoicetranslate.audio.AudioCaptureManager
 import com.example.instantvoicetranslate.data.ModelStatus
 import com.example.instantvoicetranslate.data.TranslationUiState
+import com.example.instantvoicetranslate.data.history.TranslationHistoryEntry
 import com.example.instantvoicetranslate.ui.utils.LanguageUtils
 import com.example.instantvoicetranslate.ui.viewmodel.MainViewModel
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -76,6 +84,7 @@ fun MainScreen(
     val isRunning by viewModel.isRunning.collectAsStateWithLifecycle()
     val partialText by viewModel.partialText.collectAsStateWithLifecycle()
     val segments by viewModel.segments.collectAsStateWithLifecycle()
+    val translationHistory by viewModel.translationHistory.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
     val modelStatus by viewModel.modelStatus.collectAsStateWithLifecycle()
     val isTranslationModelLoading by viewModel.isTranslationModelLoading.collectAsStateWithLifecycle()
@@ -321,24 +330,12 @@ fun MainScreen(
             }
 
             SegmentHistory(
-                segments = segments,
+                history = translationHistory,
+                pendingSegments = segments.filter { !it.isComplete },
                 showOriginal = settings.showOriginalText,
+                onSpeak = viewModel::speakHistory,
                 modifier = Modifier.weight(1f),
             )
-
-            // Partial ASR
-            if (settings.showPartialText) {
-                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                TextSection(
-                    label = stringResource(R.string.label_partial_asr),
-                    text = if (isRunning) partialText else "",
-                    placeholder = stringResource(R.string.placeholder_ellipsis),
-                    textStyle = MaterialTheme.typography.bodySmall,
-                    textColor = MaterialTheme.colorScheme.onSurface,
-                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                    modifier = Modifier.weight(1f),
-                )
-            }
 
             // Listening indicator
             AnimatedVisibility(
@@ -373,13 +370,25 @@ fun MainScreen(
 
 @Composable
 private fun SegmentHistory(
-    segments: List<TranslationUiState.Segment>,
+    history: List<TranslationHistoryEntry>,
+    pendingSegments: List<TranslationUiState.Segment>,
     showOriginal: Boolean,
+    onSpeak: (TranslationHistoryEntry) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scrollState = rememberScrollState()
-    LaunchedEffect(segments.size, segments.lastOrNull()?.translation) {
-        scrollState.animateScrollTo(scrollState.maxValue)
+    var keepPinnedToLatest by remember { mutableStateOf(true) }
+    LaunchedEffect(scrollState) {
+        snapshotFlow { scrollState.isScrollInProgress }.collect { isScrolling ->
+            if (!isScrolling) {
+                keepPinnedToLatest = scrollState.maxValue - scrollState.value <= 24
+            }
+        }
+    }
+    LaunchedEffect(history.size, pendingSegments.size) {
+        if (keepPinnedToLatest) {
+            scrollState.animateScrollTo(scrollState.maxValue)
+        }
     }
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -399,13 +408,35 @@ private fun SegmentHistory(
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (segments.isEmpty()) {
+                if (history.isEmpty() && pendingSegments.isEmpty()) {
                     Text(
                         stringResource(R.string.placeholder_translation),
                         color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.4f),
                     )
                 }
-                segments.forEach { segment ->
+                history.asReversed()
+                    .groupBy { entry ->
+                        Instant.ofEpochMilli(entry.createdAtEpochMs)
+                            .atZone(ZoneId.systemDefault())
+                            .toLocalDate()
+                    }
+                    .forEach { (day, entries) ->
+                        Text(
+                            text = day.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                        entries.forEach { entry ->
+                            HistoryEntry(
+                                entry = entry,
+                                showOriginal = showOriginal,
+                                onSpeak = { onSpeak(entry) },
+                            )
+                        }
+                    }
+
+                pendingSegments.forEach { segment ->
                     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                         Column(modifier = Modifier.padding(12.dp)) {
                             if (showOriginal) {
@@ -424,6 +455,39 @@ private fun SegmentHistory(
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryEntry(
+    entry: TranslationHistoryEntry,
+    showOriginal: Boolean,
+    onSpeak: () -> Unit,
+) {
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            if (showOriginal) {
+                Text(
+                    entry.sourceText,
+                    style = MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    entry.translatedText,
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = onSpeak) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                        contentDescription = "Speak translation",
+                    )
                 }
             }
         }

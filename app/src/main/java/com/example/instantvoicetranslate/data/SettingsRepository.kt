@@ -26,6 +26,7 @@ data class AppSettings(
     val ttsPitch: Float = 1.0f,
     /** TTS volume relative to system stream volume (0.0–1.0). */
     val ttsVolume: Float = 1.0f,
+    val ttsVoice: String = "",
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val showOriginalText: Boolean = true,
     val showPartialText: Boolean = true,
@@ -50,6 +51,7 @@ class SettingsRepository @Inject constructor(
         private val KEY_TTS_SPEED = floatPreferencesKey("tts_speed")
         private val KEY_TTS_PITCH = floatPreferencesKey("tts_pitch")
         private val KEY_TTS_VOLUME = floatPreferencesKey("tts_volume")
+        private val KEY_TTS_VOICE = stringPreferencesKey("tts_voice")
         private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
         private val KEY_SHOW_ORIGINAL = booleanPreferencesKey("show_original_text")
         private val KEY_SHOW_PARTIAL = booleanPreferencesKey("show_partial_text")
@@ -71,6 +73,7 @@ class SettingsRepository @Inject constructor(
             ttsSpeed = prefs[KEY_TTS_SPEED] ?: 1.0f,
             ttsPitch = prefs[KEY_TTS_PITCH] ?: 1.0f,
             ttsVolume = prefs[KEY_TTS_VOLUME] ?: 1.0f,
+            ttsVoice = prefs[KEY_TTS_VOICE] ?: "",
             themeMode = prefs[KEY_THEME_MODE]?.let {
                 try { ThemeMode.valueOf(it) }
                 catch (_: Exception) { ThemeMode.SYSTEM }
@@ -107,6 +110,10 @@ class SettingsRepository @Inject constructor(
 
     suspend fun updateTtsVolume(volume: Float) {
         context.dataStore.edit { it[KEY_TTS_VOLUME] = volume }
+    }
+
+    suspend fun updateTtsVoice(voice: String) {
+        context.dataStore.edit { it[KEY_TTS_VOICE] = voice }
     }
 
     suspend fun updateThemeMode(mode: ThemeMode) {

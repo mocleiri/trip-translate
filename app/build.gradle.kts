@@ -154,6 +154,11 @@ dependencies {
     // DataStore for settings
     implementation("androidx.datastore:datastore-preferences:1.2.1")
 
+    // Persistent on-device translation history
+    implementation("androidx.room:room-runtime:2.7.2")
+    implementation("androidx.room:room-ktx:2.7.2")
+    ksp("androidx.room:room-compiler:2.7.2")
+
     // DocumentFile for SAF directory access (diagnostics output)
     implementation("androidx.documentfile:documentfile:1.1.0")
 

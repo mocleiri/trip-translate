@@ -29,7 +29,8 @@ class LlamaCppTranslator @Inject constructor(
         text: String,
         from: String,
         to: String,
-        previousTranslation: String?
+        previousTranslation: String?,
+        onToken: ((String) -> Unit)?
     ): Result<String> = withContext(Dispatchers.Default) {
         val startedAt = SystemClock.elapsedRealtime()
         Log.i(TAG, "Translation start $from->$to inputChars=${text.length} hasPrevious=${!previousTranslation.isNullOrBlank()}")
@@ -45,7 +46,18 @@ class LlamaCppTranslator @Inject constructor(
                 // Speech segments are short sentences. A bounded response keeps
                 // a missed end-of-generation token from blocking the queue for
                 // 256 tokens (over 40 seconds on-device).
-                val raw = engine.generateWithCachedPrefix(prompt.prefix, prompt.suffix, MAX_TRANSLATION_TOKENS)
+                val raw = if (onToken != null) {
+                    val accumulated = StringBuilder()
+                    engine.generateWithCachedPrefixStream(prompt.prefix, prompt.suffix, MAX_TRANSLATION_TOKENS) { piece ->
+                        accumulated.append(piece)
+                        val sanitized = cleanTranslationOutput(accumulated.toString())
+                        if (sanitized.isNotBlank()) {
+                            onToken(sanitized)
+                        }
+                    }
+                } else {
+                    engine.generateWithCachedPrefix(prompt.prefix, prompt.suffix, MAX_TRANSLATION_TOKENS)
+                }
                 cleanTranslationOutput(raw)
                     .also { check(it.isNotBlank()) { "llama.cpp returned an empty translation" } }
             }

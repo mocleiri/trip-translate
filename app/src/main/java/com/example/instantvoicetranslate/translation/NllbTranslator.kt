@@ -22,7 +22,8 @@ class NllbTranslator @Inject constructor() : TextTranslator {
         text: String,
         from: String,
         to: String,
-        previousTranslation: String?
+        previousTranslation: String?,
+        onToken: ((String) -> Unit)?
     ): Result<String> {
         return Result.failure(IllegalStateException("Offline translation is unavailable until llama.cpp is integrated"))
     }

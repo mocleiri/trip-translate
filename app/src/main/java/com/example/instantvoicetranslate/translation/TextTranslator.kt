@@ -11,7 +11,8 @@ interface TextTranslator {
         text: String,
         from: String,
         to: String,
-        previousTranslation: String? = null
+        previousTranslation: String? = null,
+        onToken: ((String) -> Unit)? = null
     ): Result<String>
 
     val isAvailable: StateFlow<Boolean>

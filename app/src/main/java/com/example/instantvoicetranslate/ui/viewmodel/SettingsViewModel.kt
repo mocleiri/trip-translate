@@ -4,21 +4,64 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.instantvoicetranslate.data.AppSettings
 import com.example.instantvoicetranslate.data.SettingsRepository
+import com.example.instantvoicetranslate.tts.TtsEngine
 import com.example.instantvoicetranslate.ui.theme.ThemeMode
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.Locale
 import javax.inject.Inject
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     private val settingsRepository: SettingsRepository,
+    private val ttsEngine: TtsEngine,
 ) : ViewModel() {
 
     val settings: StateFlow<AppSettings> = settingsRepository.settings
         .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
+
+    val availableVoices: StateFlow<List<TtsEngine.TtsVoiceInfo>> = combine(
+        settings,
+        ttsEngine.isInitialized
+    ) { currentSettings, isInitialized ->
+        val locale = if (currentSettings.targetLanguage == "zh") Locale.SIMPLIFIED_CHINESE else Locale.US
+        if (isInitialized) {
+            ttsEngine.getAvailableVoices(locale)
+        } else {
+            listOf(TtsEngine.TtsVoiceInfo(id = "", displayName = "System Default", locale = locale.toLanguageTag()))
+        }
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        listOf(TtsEngine.TtsVoiceInfo(id = "", displayName = "System Default", locale = "zh-CN"))
+    )
+
+    fun updateTtsVoice(voice: String) {
+        viewModelScope.launch {
+            settingsRepository.updateTtsVoice(voice)
+            ttsEngine.setVoiceByName(voice)
+        }
+    }
+
+    fun previewTtsVoice(customSample: String? = null) {
+        val current = settings.value
+        val sampleText = customSample ?: if (current.targetLanguage == "zh") {
+            "你好，这是中文语音测试。"
+        } else {
+            "Hello, this is a voice test."
+        }
+        ttsEngine.preview(
+            text = sampleText,
+            voiceName = current.ttsVoice,
+            rate = current.ttsSpeed,
+            pitch = current.ttsPitch,
+            volume = current.ttsVolume,
+        )
+    }
 
     fun updateTtsSpeed(speed: Float) {
         viewModelScope.launch { settingsRepository.updateTtsSpeed(speed) }
