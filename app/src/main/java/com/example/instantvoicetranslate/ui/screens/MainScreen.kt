@@ -21,15 +21,22 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -41,7 +48,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -103,6 +112,7 @@ fun MainScreen(
     val partialText by viewModel.partialText.collectAsStateWithLifecycle()
     val segments by viewModel.segments.collectAsStateWithLifecycle()
     val translationHistory by viewModel.translationHistory.collectAsStateWithLifecycle()
+    val historySearchQuery by viewModel.historySearchQuery.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
     val modelStatus by viewModel.modelStatus.collectAsStateWithLifecycle()
     val isTranslationModelLoading by viewModel.isTranslationModelLoading.collectAsStateWithLifecycle()
@@ -416,8 +426,11 @@ fun MainScreen(
                 history = translationHistory,
                 pendingSegments = segments.filter { !it.isComplete },
                 showOriginal = settings.showOriginalText,
+                searchQuery = historySearchQuery,
+                onSearchQueryChanged = viewModel::updateHistorySearchQuery,
                 onSpeak = viewModel::speakHistory,
                 onDelete = viewModel::deleteHistoryEntry,
+                onClearAll = viewModel::clearAllHistory,
                 modifier = Modifier.weight(1f),
             )
 
@@ -539,62 +552,150 @@ private fun SegmentHistory(
     history: List<TranslationHistoryEntry>,
     pendingSegments: List<TranslationUiState.Segment>,
     showOriginal: Boolean,
+    searchQuery: String,
+    onSearchQueryChanged: (String) -> Unit,
     onSpeak: (TranslationHistoryEntry) -> Unit,
     onDelete: (TranslationHistoryEntry) -> Unit,
+    onClearAll: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val scrollState = rememberScrollState()
-    var keepPinnedToLatest by remember { mutableStateOf(true) }
-    LaunchedEffect(scrollState) {
-        snapshotFlow { scrollState.isScrollInProgress }.collect { isScrolling ->
-            if (!isScrolling) {
-                keepPinnedToLatest = scrollState.maxValue - scrollState.value <= 24
-            }
-        }
-    }
+    val listState = rememberLazyListState()
+    var showClearConfirmation by remember { mutableStateOf(false) }
+
     LaunchedEffect(history.size, pendingSegments.size) {
-        if (keepPinnedToLatest) {
-            scrollState.animateScrollTo(scrollState.maxValue)
+        val totalCount = history.size + pendingSegments.size
+        if (totalCount > 0 && !listState.isScrollInProgress) {
+            listState.animateScrollToItem(totalCount - 1)
         }
     }
+
+    if (showClearConfirmation) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirmation = false },
+            title = { Text("Clear Translation History") },
+            text = { Text("Are you sure you want to delete all translation history entries? This cannot be undone.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onClearAll()
+                        showClearConfirmation = false
+                    }
+                ) {
+                    Text("Clear All", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirmation = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
     Card(
         modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            Text(
-                text = stringResource(R.string.label_translation),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.6f),
-                modifier = Modifier.padding(start = 12.dp, top = 8.dp, end = 12.dp),
-            )
-            Column(
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .verticalScroll(scrollState)
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, top = 8.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                if (history.isEmpty() && pendingSegments.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.label_translation),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.6f),
+                )
+                if (history.isNotEmpty() || searchQuery.isNotEmpty()) {
+                    IconButton(
+                        onClick = { showClearConfirmation = true },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.DeleteSweep,
+                            contentDescription = "Clear all history",
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.6f),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+
+            if (history.isNotEmpty() || searchQuery.isNotEmpty()) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = onSearchQueryChanged,
+                    placeholder = { Text("Search translations…", style = MaterialTheme.typography.bodySmall) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = "Search",
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { onSearchQueryChanged("") }) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Clear search",
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    shape = MaterialTheme.shapes.medium,
+                )
+            }
+
+            if (history.isEmpty() && pendingSegments.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(16.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Text(
-                        stringResource(R.string.placeholder_translation),
+                        if (searchQuery.isNotEmpty()) "No translations matching \"$searchQuery\""
+                        else stringResource(R.string.placeholder_translation),
                         color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.4f),
+                        style = MaterialTheme.typography.bodyMedium,
                     )
                 }
-                history.asReversed()
-                    .groupBy { entry ->
-                        Instant.ofEpochMilli(entry.createdAtEpochMs)
-                            .atZone(ZoneId.systemDefault())
-                            .toLocalDate()
-                    }
-                    .forEach { (day, entries) ->
-                        Text(
-                            text = day.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
-                            modifier = Modifier.padding(top = 4.dp),
-                        )
-                        entries.forEach { entry ->
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val groupedHistory = history.asReversed()
+                        .groupBy { entry ->
+                            Instant.ofEpochMilli(entry.createdAtEpochMs)
+                                .atZone(ZoneId.systemDefault())
+                                .toLocalDate()
+                        }
+
+                    groupedHistory.forEach { (day, entries) ->
+                        item(key = "header_${day}") {
+                            Text(
+                                text = day.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
+
+                        items(entries, key = { it.id }) { entry ->
                             HistoryEntry(
                                 entry = entry,
                                 showOriginal = showOriginal,
@@ -604,23 +705,24 @@ private fun SegmentHistory(
                         }
                     }
 
-                pendingSegments.forEach { segment ->
-                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            if (showOriginal) {
+                    items(pendingSegments, key = { it.id }) { segment ->
+                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                if (showOriginal) {
+                                    Text(
+                                        segment.source,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
+                                }
                                 Text(
-                                    segment.source,
-                                    style = MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    segment.translation ?: "Translating…",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = if (segment.translation == null) MaterialTheme.colorScheme.onSurfaceVariant
+                                    else MaterialTheme.colorScheme.onSurface,
                                 )
-                                HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
                             }
-                            Text(
-                                segment.translation ?: "Translating…",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = if (segment.translation == null) MaterialTheme.colorScheme.onSurfaceVariant
-                                else MaterialTheme.colorScheme.onSurface,
-                            )
                         }
                     }
                 }

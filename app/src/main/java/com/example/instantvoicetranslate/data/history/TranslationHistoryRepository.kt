@@ -10,7 +10,11 @@ import javax.inject.Singleton
 class TranslationHistoryRepository @Inject constructor(
     private val dao: TranslationHistoryDao,
 ) {
-    val entries: Flow<List<TranslationHistoryEntry>> = dao.observeAll()
+    val entries: Flow<List<TranslationHistoryEntry>> = dao.observeRecent(200)
+
+    fun observeRecent(limit: Int = 200): Flow<List<TranslationHistoryEntry>> = dao.observeRecent(limit)
+
+    fun search(query: String, limit: Int = 200): Flow<List<TranslationHistoryEntry>> = dao.search(query, limit)
 
     suspend fun save(source: String, translation: String, sourceLanguage: String, targetLanguage: String) {
         withContext(Dispatchers.IO) {
@@ -26,7 +30,10 @@ class TranslationHistoryRepository @Inject constructor(
         }
     }
 
+    suspend fun delete(id: Long) = withContext(Dispatchers.IO) { dao.deleteById(id) }
+
     suspend fun clear() = withContext(Dispatchers.IO) { dao.clear() }
 
     suspend fun markDeleted(id: Long) = withContext(Dispatchers.IO) { dao.markDeleted(id) }
 }
+
