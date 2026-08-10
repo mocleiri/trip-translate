@@ -73,6 +73,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
@@ -477,70 +479,148 @@ private fun ImageOcrReviewPanel(
     val bitmap = review.bitmap
     var scale by remember(bitmap) { mutableStateOf(1f) }
     var pan by remember(bitmap) { mutableStateOf(Offset.Zero) }
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(8.dp)) {
-            Text("Tap detected lines to select them", style = MaterialTheme.typography.labelMedium)
+    val aspectRatio = remember(bitmap) {
+        if (bitmap.height > 0) (bitmap.width.toFloat() / bitmap.height.toFloat()).coerceIn(0.4f, 2.5f) else 1f
+    }
+    val selectedCount = review.candidates.count { it.selected }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    "Select text to translate",
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                Text(
+                    "$selectedCount / ${review.candidates.size} selected",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(220.dp)
-                    .pointerInput(review.candidates) {
-                        detectTapGestures { tap ->
-                            val transformedX = (tap.x - size.width / 2f - pan.x) / scale + size.width / 2f
-                            val transformedY = (tap.y - size.height / 2f - pan.y) / scale + size.height / 2f
-                            val scaleX = bitmap.width.toFloat() / size.width
-                            val scaleY = bitmap.height.toFloat() / size.height
-                            review.candidates.lastOrNull { candidate ->
-                                candidate.bounds.contains((transformedX * scaleX).toInt(), (transformedY * scaleY).toInt())
-                            }?.let { onToggle(it.id) }
-                        }
+                    .aspectRatio(aspectRatio)
+                    .heightIn(max = 340.dp)
+                    .clipToBounds()
+                    .pointerInput(review.candidates, scale, pan) {
+                        detectTapGestures(
+                            onDoubleTap = {
+                                if (scale > 1.2f) {
+                                    scale = 1f
+                                    pan = Offset.Zero
+                                } else {
+                                    scale = 2.5f
+                                }
+                            },
+                            onTap = { tap ->
+                                val transformedX = (tap.x - size.width / 2f - pan.x) / scale + size.width / 2f
+                                val transformedY = (tap.y - size.height / 2f - pan.y) / scale + size.height / 2f
+                                val scaleX = bitmap.width.toFloat() / size.width
+                                val scaleY = bitmap.height.toFloat() / size.height
+                                review.candidates.lastOrNull { candidate ->
+                                    candidate.bounds.contains((transformedX * scaleX).toInt(), (transformedY * scaleY).toInt())
+                                }?.let { onToggle(it.id) }
+                            }
+                        )
                     }
                     .pointerInput(bitmap) {
                         detectTransformGestures { _, panChange, zoomChange, _ ->
-                            scale = (scale * zoomChange).coerceIn(1f, 5f)
-                            pan = Offset(pan.x + panChange.x, pan.y + panChange.y)
+                            val newScale = (scale * zoomChange).coerceIn(1f, 5f)
+                            scale = newScale
+                            val maxPanX = (size.width * (newScale - 1f)) / 2f
+                            val maxPanY = (size.height * (newScale - 1f)) / 2f
+                            pan = if (newScale > 1f) {
+                                Offset(
+                                    (pan.x + panChange.x).coerceIn(-maxPanX, maxPanX),
+                                    (pan.y + panChange.y).coerceIn(-maxPanY, maxPanY),
+                                )
+                            } else {
+                                Offset.Zero
+                            }
                         }
                     },
             ) {
-                Box(Modifier.fillMaxSize().graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                    translationX = pan.x
-                    translationY = pan.y
-                }) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                            translationX = pan.x
+                            translationY = pan.y
+                        }
+                ) {
                     Image(
                         bitmap = bitmap.asImageBitmap(),
-                        contentDescription = "Photo text candidates",
-                        contentScale = ContentScale.FillBounds,
+                        contentDescription = "Photo text preview",
+                        contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize(),
                     )
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val scaleX = size.width / bitmap.width
                         val scaleY = size.height / bitmap.height
                         review.candidates.forEach { candidate ->
-                            val color = if (candidate.selected) Color(0xAA1B5E20) else Color(0xAAF57C00)
+                            val color = if (candidate.selected) Color(0xCC2E7D32) else Color(0xCCF57C00)
                             drawRect(
                                 color = color,
                                 topLeft = Offset(candidate.bounds.left * scaleX, candidate.bounds.top * scaleY),
                                 size = Size(candidate.bounds.width() * scaleX, candidate.bounds.height() * scaleY),
-                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.dp.toPx()),
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.5.dp.toPx()),
                             )
                         }
                     }
                 }
+
+                if (scale > 1.1f) {
+                    Text(
+                        "${String.format(java.util.Locale.US, "%.1fx", scale)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(6.dp)
+                            .graphicsLayer { alpha = 0.8f }
+                    )
+                }
             }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
             Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                FilledTonalButton(onClick = onDismiss, enabled = !translating, modifier = Modifier.weight(1f)) {
+                FilledTonalButton(
+                    onClick = onDismiss,
+                    enabled = !translating,
+                    modifier = Modifier.weight(1f),
+                ) {
                     Text("Discard")
                 }
-                FilledTonalButton(onClick = onDeselectAll, enabled = !translating, modifier = Modifier.weight(1f)) {
-                    Text("Deselect all")
+                FilledTonalButton(
+                    onClick = onDeselectAll,
+                    enabled = !translating,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(if (selectedCount == 0) "Select all" else "Deselect")
                 }
-                FilledTonalButton(onClick = onTranslate, enabled = !translating, modifier = Modifier.weight(1f)) {
-                    Text("Translate selected")
+                FilledTonalButton(
+                    onClick = onTranslate,
+                    enabled = !translating && selectedCount > 0,
+                    modifier = Modifier.weight(1.3f),
+                ) {
+                    Text("Translate ($selectedCount)")
                 }
             }
         }
