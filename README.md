@@ -1,4 +1,4 @@
-# Instant Voice Translate
+# Travel Translator 2026
 
 High-performance, private on-device voice and photo translation app for Android. Captures live audio from microphone or system audio, recognizes speech on-device, translates text locally via **Hy-MT2 (llama.cpp ARM NEON)**, and speaks the translation in real-time via Android TTS with pipelined clause streaming.
 
