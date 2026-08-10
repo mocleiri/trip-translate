@@ -112,6 +112,8 @@ class AudioDiagnostics(
         }
     }
 
+    private var pcmBuffer: ByteBuffer? = null
+
     /**
      * Write float PCM samples to the WAV file and log RMS periodically.
      *
@@ -139,14 +141,20 @@ class AudioDiagnostics(
         if (totalSamplesWritten >= MAX_SAMPLES) return // auto-stop
 
         try {
-            // Convert float [-1.0, 1.0] to 16-bit PCM
-            val buffer = ByteBuffer.allocate(samples.size * 2).order(ByteOrder.LITTLE_ENDIAN)
+            // Convert float [-1.0, 1.0] to 16-bit PCM using reusable byte buffer
+            val byteLength = samples.size * 2
+            var buf = pcmBuffer
+            if (buf == null || buf.capacity() < byteLength) {
+                buf = ByteBuffer.allocate(byteLength).order(ByteOrder.LITTLE_ENDIAN)
+                pcmBuffer = buf
+            }
+            buf.clear()
             for (sample in samples) {
                 val clamped = sample.coerceIn(-1f, 1f)
                 val pcm16 = (clamped * 32767f).toInt().toShort()
-                buffer.putShort(pcm16)
+                buf.putShort(pcm16)
             }
-            os.write(buffer.array())
+            os.write(buf.array(), 0, byteLength)
             totalSamplesWritten += samples.size
         } catch (e: Exception) {
             Log.e(TAG, "Failed to write samples", e)

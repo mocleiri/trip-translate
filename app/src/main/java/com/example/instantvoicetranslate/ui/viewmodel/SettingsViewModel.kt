@@ -28,7 +28,7 @@ class SettingsViewModel @Inject constructor(
         settings,
         ttsEngine.isInitialized
     ) { currentSettings, isInitialized ->
-        val locale = if (currentSettings.targetLanguage == "zh") Locale.SIMPLIFIED_CHINESE else Locale.US
+        val locale = Locale.forLanguageTag(currentSettings.targetLanguage)
         if (isInitialized) {
             ttsEngine.getAvailableVoices(locale)
         } else {
@@ -37,7 +37,7 @@ class SettingsViewModel @Inject constructor(
     }.stateIn(
         viewModelScope,
         SharingStarted.Eagerly,
-        listOf(TtsEngine.TtsVoiceInfo(id = "", displayName = "System Default", locale = "zh-CN"))
+        listOf(TtsEngine.TtsVoiceInfo(id = "", displayName = "System Default", locale = "en"))
     )
 
     fun updateTtsVoice(voice: String) {
@@ -49,18 +49,36 @@ class SettingsViewModel @Inject constructor(
 
     fun previewTtsVoice(customSample: String? = null) {
         val current = settings.value
-        val sampleText = customSample ?: if (current.targetLanguage == "zh") {
-            "你好，这是中文语音测试。"
-        } else {
-            "Hello, this is a voice test."
+        val locale = Locale.forLanguageTag(current.targetLanguage)
+        val sampleText = customSample ?: when (current.targetLanguage.lowercase()) {
+            "zh", "zh-cn", "zh-tw", "zh-hans", "zh-hant" -> "你好，这是中文语音测试。"
+            "ru" -> "Привет, это образец синтеза речи."
+            "es" -> "Hola, esta es una prueba de voz."
+            "fr" -> "Bonjour, ceci est un test vocal."
+            "de" -> "Hallo, dies ist ein Sprachtest."
+            "ja" -> "こんにちは、これは音声テストです。"
+            "ko" -> "안녕하세요, 음성 테스트입니다."
+            else -> "Hello, this is a test of the speech synthesis voice."
         }
-        ttsEngine.preview(
-            text = sampleText,
-            voiceName = current.ttsVoice,
-            rate = current.ttsSpeed,
-            pitch = current.ttsPitch,
-            volume = current.ttsVolume,
-        )
+        if (!ttsEngine.isInitialized.value) {
+            ttsEngine.initialize(locale) {
+                ttsEngine.preview(
+                    text = sampleText,
+                    voiceName = current.ttsVoice,
+                    rate = current.ttsSpeed,
+                    pitch = current.ttsPitch,
+                    volume = current.ttsVolume,
+                )
+            }
+        } else {
+            ttsEngine.preview(
+                text = sampleText,
+                voiceName = current.ttsVoice,
+                rate = current.ttsSpeed,
+                pitch = current.ttsPitch,
+                volume = current.ttsVolume,
+            )
+        }
     }
 
     fun updateTtsSpeed(speed: Float) {

@@ -16,6 +16,23 @@ class TranslationHistoryRepository @Inject constructor(
 
     fun search(query: String, limit: Int = 200): Flow<List<TranslationHistoryEntry>> = dao.search(query, limit)
 
+    private var saveCounter = 0
+
+    init {
+        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+            try {
+                pruneStaleEntries()
+            } catch (_: Exception) {
+                // Best-effort cleanup on startup
+            }
+        }
+    }
+
+    suspend fun pruneStaleEntries(daysToKeep: Int = 30, maxCount: Int = 500): Int = withContext(Dispatchers.IO) {
+        val cutoff = System.currentTimeMillis() - (daysToKeep * 24L * 60L * 60L * 1000L)
+        dao.pruneStaleEntries(cutoff, maxCount)
+    }
+
     suspend fun save(source: String, translation: String, sourceLanguage: String, targetLanguage: String) {
         withContext(Dispatchers.IO) {
             dao.insert(
@@ -27,6 +44,13 @@ class TranslationHistoryRepository @Inject constructor(
                     createdAtEpochMs = System.currentTimeMillis(),
                 )
             )
+            if (++saveCounter % 25 == 0) {
+                try {
+                    pruneStaleEntries()
+                } catch (_: Exception) {
+                    // Best-effort background pruning
+                }
+            }
         }
     }
 

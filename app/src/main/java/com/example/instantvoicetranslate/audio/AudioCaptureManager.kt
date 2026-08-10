@@ -171,7 +171,10 @@ class AudioCaptureManager @Inject constructor() {
             sumSquares += sample * sample
         }
         val rms = kotlin.math.sqrt(sumSquares / samples.size).toFloat()
-        return if (rms < NOISE_GATE_RMS_THRESHOLD) FloatArray(samples.size) else samples
+        if (rms < NOISE_GATE_RMS_THRESHOLD) {
+            samples.fill(0f)
+        }
+        return samples
     }
 
     @SuppressLint("MissingPermission")
