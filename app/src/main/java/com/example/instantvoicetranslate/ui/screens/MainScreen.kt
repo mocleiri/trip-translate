@@ -58,7 +58,16 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
@@ -87,6 +96,7 @@ fun MainScreen(
     val isStarting by viewModel.isStarting.collectAsStateWithLifecycle()
     val isRunning by viewModel.isRunning.collectAsStateWithLifecycle()
     val isProcessingImage by viewModel.isProcessingImage.collectAsStateWithLifecycle()
+    val imageOcrReview by viewModel.imageOcrReview.collectAsStateWithLifecycle()
     val partialText by viewModel.partialText.collectAsStateWithLifecycle()
     val segments by viewModel.segments.collectAsStateWithLifecycle()
     val translationHistory by viewModel.translationHistory.collectAsStateWithLifecycle()
@@ -226,6 +236,8 @@ fun MainScreen(
                     CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Extracting and translating photo…")
+                    Spacer(modifier = Modifier.width(8.dp))
+                    FilledTonalButton(onClick = viewModel::stopImageTranslation) { Text("Stop") }
                 }
             } else {
                 Row(
@@ -256,6 +268,17 @@ fun MainScreen(
                         Text("Take photo")
                     }
                 }
+            }
+
+            imageOcrReview?.let { review ->
+                Spacer(modifier = Modifier.height(8.dp))
+                ImageOcrReviewPanel(
+                    review = review,
+                    translating = isProcessingImage,
+                    onToggle = viewModel::toggleImageCandidate,
+                    onTranslate = viewModel::translateSelectedImageText,
+                    onDismiss = viewModel::dismissImageReview,
+                )
             }
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -420,6 +443,67 @@ fun MainScreen(
             }
 
             Spacer(modifier = Modifier.height(80.dp)) // Space for FAB
+        }
+    }
+}
+
+@Composable
+private fun ImageOcrReviewPanel(
+    review: MainViewModel.ImageOcrReview,
+    translating: Boolean,
+    onToggle: (Int) -> Unit,
+    onTranslate: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val bitmap = review.bitmap
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(8.dp)) {
+            Text("Tap detected lines to select them", style = MaterialTheme.typography.labelMedium)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(220.dp)
+                    .pointerInput(review.candidates) {
+                        detectTapGestures { tap ->
+                            val scaleX = bitmap.width.toFloat() / size.width
+                            val scaleY = bitmap.height.toFloat() / size.height
+                            review.candidates.lastOrNull { candidate ->
+                                candidate.bounds.contains((tap.x * scaleX).toInt(), (tap.y * scaleY).toInt())
+                            }?.let { onToggle(it.id) }
+                        }
+                    },
+            ) {
+                Image(
+                    bitmap = bitmap.asImageBitmap(),
+                    contentDescription = "Photo text candidates",
+                    contentScale = ContentScale.FillBounds,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val scaleX = size.width / bitmap.width
+                    val scaleY = size.height / bitmap.height
+                    review.candidates.forEach { candidate ->
+                        val color = if (candidate.selected) Color(0xAA1B5E20) else Color(0xAAF57C00)
+                        drawRect(
+                            color = color,
+                            topLeft = Offset(candidate.bounds.left * scaleX, candidate.bounds.top * scaleY),
+                            size = Size(candidate.bounds.width() * scaleX, candidate.bounds.height() * scaleY),
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.dp.toPx()),
+                        )
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilledTonalButton(onClick = onDismiss, enabled = !translating, modifier = Modifier.weight(1f)) {
+                    Text("Discard")
+                }
+                FilledTonalButton(onClick = onTranslate, enabled = !translating, modifier = Modifier.weight(1f)) {
+                    Text("Translate selected")
+                }
+            }
         }
     }
 }

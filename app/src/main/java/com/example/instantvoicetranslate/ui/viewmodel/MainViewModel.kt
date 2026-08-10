@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
+import android.graphics.Rect
 import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
@@ -33,6 +34,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import javax.inject.Inject
@@ -56,6 +58,9 @@ class MainViewModel @Inject constructor(
     private val translator: TextTranslator,
 ) : AndroidViewModel(application) {
 
+    data class ImageOcrCandidate(val id: Int, val text: String, val bounds: Rect, val selected: Boolean)
+    data class ImageOcrReview(val bitmap: Bitmap, val candidates: List<ImageOcrCandidate>)
+
     companion object {
         private const val TAG = "MainViewModel"
         /** Safety timeout: auto-clear isStarting if pipeline never reaches running state. */
@@ -65,6 +70,9 @@ class MainViewModel @Inject constructor(
     val isStarting: StateFlow<Boolean> = translationUiState.isStarting
     val isRunning: StateFlow<Boolean> = translationUiState.isRunning
     val isProcessingImage: StateFlow<Boolean> = translationUiState.isProcessingImage
+    private val _imageOcrReview = MutableStateFlow<ImageOcrReview?>(null)
+    val imageOcrReview: StateFlow<ImageOcrReview?> = _imageOcrReview.asStateFlow()
+    private var imageTranslationJob: Job? = null
     val partialText: StateFlow<String> = translationUiState.partialText
     val originalText: StateFlow<String> = translationUiState.originalText
     val translatedText: StateFlow<String> = translationUiState.translatedText
@@ -205,9 +213,12 @@ class MainViewModel @Inject constructor(
         application.startForegroundService(intent)
     }
 
-    /** Extracts and translates text from a user-selected or camera-captured image. */
+    /** Extracts candidate text from a user-selected or camera-captured image for review. */
     fun processImage(uri: Uri) {
         if (translationUiState.isRunning.value || translationUiState.isProcessingImage.value) return
+        imageTranslationJob?.cancel()
+        _imageOcrReview.value?.bitmap?.takeIf { !it.isRecycled }?.recycle()
+        _imageOcrReview.value = null
         translationUiState.setProcessingImage(true)
         viewModelScope.launch {
             var bitmap: Bitmap? = null
@@ -215,18 +226,57 @@ class MainViewModel @Inject constructor(
                 val currentSettings = settingsRepository.settings.first()
                 val loadedBitmap = withContext(Dispatchers.IO) { decodeImage(uri) }
                 bitmap = loadedBitmap
-                val lines = withContext(Dispatchers.Default) {
+                val candidates = withContext(Dispatchers.Default) {
                     ocrTextRecognizer.recognize(loadedBitmap, currentSettings.sourceLanguage)
-                        .map { it.text.trim() }
-                        .filter { it.isNotBlank() }
-                        .distinct()
+                        .mapIndexedNotNull { index, block ->
+                            val bounds = block.bounds ?: return@mapIndexedNotNull null
+                            val text = block.text.trim()
+                            if (text.isBlank()) return@mapIndexedNotNull null
+                            ImageOcrCandidate(
+                                id = index,
+                                text = text,
+                                bounds = bounds,
+                                selected = !currentSettings.sourceLanguage.startsWith("zh", true) || text.containsChinese(),
+                            )
+                        }
                 }
-                if (lines.isEmpty()) {
+                if (candidates.isEmpty()) {
                     translationUiState.setError("No text found in this image")
                     return@launch
                 }
+                bitmap = null // The review owns this bitmap until it is dismissed or replaced.
+                _imageOcrReview.value = ImageOcrReview(loadedBitmap, candidates)
+            } catch (error: Exception) {
+                Log.e(TAG, "Image OCR failed", error)
+                translationUiState.setError("Image OCR failed: ${error.message}")
+            } finally {
+                bitmap?.recycle()
+                translationUiState.setProcessingImage(false)
+            }
+        }
+    }
+
+    fun toggleImageCandidate(id: Int) {
+        _imageOcrReview.value = _imageOcrReview.value?.let { review ->
+            review.copy(candidates = review.candidates.map { candidate ->
+                if (candidate.id == id) candidate.copy(selected = !candidate.selected) else candidate
+            })
+        }
+    }
+
+    fun translateSelectedImageText() {
+        val review = _imageOcrReview.value ?: return
+        val selected = review.candidates.filter { it.selected }.map { it.text }
+        if (selected.isEmpty() || translationUiState.isProcessingImage.value) {
+            if (selected.isEmpty()) translationUiState.setError("Select at least one text line")
+            return
+        }
+        translationUiState.setProcessingImage(true)
+        imageTranslationJob = viewModelScope.launch {
+            try {
+                val currentSettings = settingsRepository.settings.first()
                 var previousTranslation: String? = null
-                for (line in lines) {
+                for (line in selected) {
                     translationUiState.updateOriginal(line)
                     translator.translate(
                         text = line,
@@ -248,13 +298,22 @@ class MainViewModel @Inject constructor(
                     }
                 }
             } catch (error: Exception) {
-                Log.e(TAG, "Image OCR failed", error)
-                translationUiState.setError("Image OCR failed: ${error.message}")
+                Log.e(TAG, "Image translation failed", error)
+                translationUiState.setError("Image translation failed: ${error.message}")
             } finally {
-                bitmap?.recycle()
                 translationUiState.setProcessingImage(false)
             }
         }
+    }
+
+    fun stopImageTranslation() {
+        imageTranslationJob?.cancel()
+        translationUiState.setProcessingImage(false)
+    }
+
+    fun dismissImageReview() {
+        _imageOcrReview.value?.bitmap?.takeIf { !it.isRecycled }?.recycle()
+        _imageOcrReview.value = null
     }
 
     private fun decodeImage(uri: Uri): Bitmap {
@@ -268,6 +327,8 @@ class MainViewModel @Inject constructor(
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
         }
     }
+
+    private fun String.containsChinese(): Boolean = any { it.code in 0x3400..0x9FFF || it.code in 0xF900..0xFAFF }
 
     /**
      * Safety net: if the pipeline never reaches running state within the timeout,
