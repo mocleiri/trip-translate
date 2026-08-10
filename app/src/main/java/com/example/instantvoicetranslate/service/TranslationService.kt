@@ -28,6 +28,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -47,6 +48,7 @@ class TranslationService : Service() {
         const val EXTRA_PROJECTION_RESULT_CODE = "projection_result_code"
         const val EXTRA_PROJECTION_DATA = "projection_data"
         private const val NOTIFICATION_ID = 1
+        private const val INACTIVITY_TIMEOUT_MS = 10 * 60 * 1000L // 10 minutes
     }
 
     @Inject lateinit var audioCaptureManager: AudioCaptureManager
@@ -59,6 +61,7 @@ class TranslationService : Service() {
 
     private val serviceScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     private var pipelineJob: Job? = null
+    private var inactivityJob: Job? = null
     private var isPaused = false
     private var currentAudioSource = AudioCaptureManager.Source.MICROPHONE
 
@@ -176,11 +179,15 @@ class TranslationService : Service() {
                 // Android adapter and remains only for interface compatibility.
                 audioCaptureManager.diagnostics = null
                 speechRecognizer.startRecognition(emptyFlow())
+                resetInactivityTimer()
 
                 // Collect partial results -> UI
                 launch {
                     speechRecognizer.partialText.collect { text ->
                         uiState.updatePartial(text)
+                        if (text.isNotBlank()) {
+                            resetInactivityTimer()
+                        }
                     }
                 }
 
@@ -196,6 +203,7 @@ class TranslationService : Service() {
                     launch {
                         speechRecognizer.recognizedSegments.collect { segment ->
                             if (!isPaused && segment.isNotBlank()) {
+                                resetInactivityTimer()
                                 uiState.updateOriginal(segment)
                                 Log.i(TAG, "Translation queued inputChars=${segment.length}")
                                 translationChannel.send(segment)
@@ -249,9 +257,22 @@ class TranslationService : Service() {
         }
     }
 
+    private fun resetInactivityTimer() {
+        inactivityJob?.cancel()
+        inactivityJob = serviceScope.launch {
+            delay(INACTIVITY_TIMEOUT_MS)
+            if (!isPaused && uiState.isRunning.value) {
+                Log.i(TAG, "Inactivity timeout reached (10 min of silence), auto-pausing translation pipeline")
+                pausePipeline()
+                uiState.setError("Translation paused automatically after 10 minutes of silence")
+            }
+        }
+    }
+
     private fun stopPipeline() {
         // Finish translations that were already recognized. Cancelling this
         // job here used to discard the active request and queued segments.
+        inactivityJob?.cancel()
         speechRecognizer.stopRecognition()
         audioCaptureManager.stopCapture()
         audioCaptureManager.releaseMediaProjection()
@@ -263,12 +284,16 @@ class TranslationService : Service() {
 
     private fun pausePipeline() {
         isPaused = true
+        inactivityJob?.cancel()
+        uiState.setPaused(true)
         ttsEngine.stop()
         updateNotification(paused = true)
     }
 
     private fun resumePipeline() {
         isPaused = false
+        uiState.setPaused(false)
+        resetInactivityTimer()
         updateNotification(paused = false)
     }
 

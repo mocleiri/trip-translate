@@ -109,6 +109,7 @@ fun MainScreen(
 ) {
     val isStarting by viewModel.isStarting.collectAsStateWithLifecycle()
     val isRunning by viewModel.isRunning.collectAsStateWithLifecycle()
+    val isPaused by viewModel.isPaused.collectAsStateWithLifecycle()
     val isProcessingImage by viewModel.isProcessingImage.collectAsStateWithLifecycle()
     val imageOcrReview by viewModel.imageOcrReview.collectAsStateWithLifecycle()
     val partialText by viewModel.partialText.collectAsStateWithLifecycle()
@@ -436,7 +437,7 @@ fun MainScreen(
                 modifier = Modifier.weight(1f),
             )
 
-            // Listening indicator
+            // Listening indicator / Paused state banner
             AnimatedVisibility(
                 visible = isRunning,
                 enter = fadeIn(),
@@ -449,16 +450,31 @@ fun MainScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center,
                 ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        stringResource(R.string.status_listening),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
+                    if (isPaused) {
+                        Text(
+                            "Translation paused",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        FilledTonalButton(
+                            onClick = viewModel::resumeTranslation,
+                            modifier = Modifier.height(28.dp),
+                        ) {
+                            Text("Resume", style = MaterialTheme.typography.labelSmall)
+                        }
+                    } else {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            stringResource(R.string.status_listening),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
             }
 

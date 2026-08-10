@@ -69,6 +69,7 @@ class MainViewModel @Inject constructor(
 
     val isStarting: StateFlow<Boolean> = translationUiState.isStarting
     val isRunning: StateFlow<Boolean> = translationUiState.isRunning
+    val isPaused: StateFlow<Boolean> = translationUiState.isPaused
     val isProcessingImage: StateFlow<Boolean> = translationUiState.isProcessingImage
     private val _imageOcrReview = MutableStateFlow<ImageOcrReview?>(null)
     val imageOcrReview: StateFlow<ImageOcrReview?> = _imageOcrReview.asStateFlow()
@@ -366,6 +367,20 @@ class MainViewModel @Inject constructor(
     fun stopTranslation() {
         val intent = Intent(application, TranslationService::class.java).apply {
             action = TranslationService.ACTION_STOP
+        }
+        application.startService(intent)
+    }
+
+    fun pauseTranslation() {
+        val intent = Intent(application, TranslationService::class.java).apply {
+            action = TranslationService.ACTION_PAUSE
+        }
+        application.startService(intent)
+    }
+
+    fun resumeTranslation() {
+        val intent = Intent(application, TranslationService::class.java).apply {
+            action = TranslationService.ACTION_RESUME
         }
         application.startService(intent)
     }
