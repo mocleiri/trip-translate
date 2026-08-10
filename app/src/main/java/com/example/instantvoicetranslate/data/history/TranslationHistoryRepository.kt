@@ -1,7 +1,9 @@
 package com.example.instantvoicetranslate.data.history
 
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -19,7 +21,7 @@ class TranslationHistoryRepository @Inject constructor(
     private var saveCounter = 0
 
     init {
-        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+        CoroutineScope(Dispatchers.IO).launch {
             try {
                 pruneStaleEntries()
             } catch (_: Exception) {

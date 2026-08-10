@@ -801,7 +801,7 @@ private fun SegmentHistory(
                         }
                     }
 
-                    items(pendingSegments, key = { it.id }) { segment ->
+                    items(pendingSegments) { segment ->
                         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                             Column(modifier = Modifier.padding(12.dp)) {
                                 if (showOriginal) {
