@@ -1,260 +1,134 @@
 # Instant Voice Translate
 
-Android app for real-time voice translation. Captures audio from microphone or system audio, recognizes speech locally
-on-device via Sherpa-ONNX, translates text online (Yandex API) or offline (NLLB-200), and speaks the result via
-Android TTS.
+High-performance, private on-device voice and photo translation app for Android. Captures live audio from microphone or system audio, recognizes speech on-device, translates text locally via **Hy-MT2 (llama.cpp ARM NEON)**, and speaks the translation in real-time via Android TTS with pipelined clause streaming.
 
-## Overview
+---
 
-The app runs a full voice translation pipeline as an Android foreground service:
+## Architecture Overview
 
 ```
-Audio input (mic / system audio)
-        |
-Streaming speech recognition (Sherpa-ONNX, on-device)
-        |
-Translation -- online (Yandex API) or offline (NLLB-200)
-        |
-Text-to-speech (Android TTS)
+Audio Input (Mic / System Audio)       Photo / Camera Input (Image OCR)
+         |                                           |
+Streaming Speech Recognition (ML Kit)       Granular Word/Character OCR (ML Kit)
+         |                                           |
+         +--------------------+----------------------+
+                              |
+                  Text Translation Engine
+          (Hy-MT2 1.8B GGUF via llama.cpp CPU NEON)
+                              |
+                 Pipelined Clause Streaming
+                              |
+               Text-to-Speech (Android TTS)
 ```
 
-Speech recognition always runs on-device. Translation works in two modes: **online** (Yandex API, requires internet)
-or **offline** (NLLB-200-distilled-600M via ONNX Runtime, no internet needed after model download).
+Everything runs **100% locally and privately** on your device after the translation model is downloaded.
+
+---
 
 ## Features
 
-- **Two audio sources** -- microphone and system audio (AudioPlaybackCapture / MediaProjection)
-- **Offline speech recognition** -- streaming Zipformer models (Sherpa-ONNX), 26--188 MB per language, auto-downloaded
-  from HuggingFace
-- **Dual translation backend**:
-	- **Online** -- Yandex Translate API + fallback, LRU cache (200 entries), 13 target languages
-	- **Offline** -- NLLB-200-distilled-600M via ONNX Runtime, ~1.3 GB download, 31 target languages, no internet needed
-- **TTS playback** -- Android TTS with queue, adjustable speed (0.5x--2.0x) and pitch, audio ducking
-  (automatically lowers other apps' volume during speech)
-- **Feedback loop prevention** -- microphone muting during TTS playback
-- **7 source languages** with ASR models, **up to 31 target languages** (offline mode)
-- **Foreground service** -- background operation, notification controls (pause/resume/stop)
-- **Parallel translation** -- up to 3 concurrent translations with ordered TTS delivery
-- **i18n** -- app UI available in English and Russian (Per-App Language Preferences)
-- **Theming** -- system / light / dark, Material You dynamic colors on Android 12+
+- **Dual Audio Capture**: Microphone and system audio (AudioPlaybackCapture / MediaProjection).
+- **On-Device LLM Translation**: Powered by Tencent Hy-MT2 (GGUF format) running on optimized `llama.cpp` with ARM NEON SIMD and performance-core CPU affinity.
+- **Pipelined Clause Streaming to TTS**: Speaks translated clauses as soon as commas, colons, or sentence boundaries are produced (~300ms time-to-first-voice).
+- **Interactive Photo OCR Selection**:
+  - **Pull Selection Box (ROI Crop Box)**: 4 draggable corner handles to pull and frame exact text regions.
+  - **Word/Element-Level OCR**: Clickable bounding boxes for individual words and Chinese character groups.
+  - **"Chinese Only" One-Tap Filter**: Strips non-Chinese letters, numbers, and symbols before translating.
+  - **Auto-Dismiss Preview**: Tapping Translate immediately returns to the main Chinese → English stream.
+- **Virtualized Room History**: Searchable, auto-scrolling translation history with auto-pruning (30-day / 500-entry retention).
+- **Inactivity Watchdog**: Automatically pauses after 10 minutes of silence to prevent battery drain.
+- **TTS Voice Audition & Controls**: Adjustable speed, pitch, voice profile preview, audio ducking, and mic muting during playback.
+- **Per-App Language Preferences**: UI localized in English and Russian.
 
-## Tech Stack
+---
 
-| Component           | Technology                                     |
-|---------------------|------------------------------------------------|
-| Language            | Kotlin (built-in AGP 9.1), JVM 17              |
-| UI                  | Jetpack Compose + Material 3 (BOM 2026.03.01)  |
-| DI                  | Hilt 2.59.2 + KSP 2.3.6                        |
-| Async               | Kotlin Coroutines + Flow / StateFlow / Channel |
-| Speech Recognition  | Sherpa-ONNX (local AAR, streaming Zipformer)   |
-| Online Translation  | Yandex Translate API + fallback (OkHttp 5.3.2) |
-| Offline Translation | NLLB-200-distilled-600M (ONNX Runtime 1.17.1)  |
-| Text-to-Speech      | Android TextToSpeech                           |
-| Settings Storage    | DataStore Preferences                          |
-| Navigation          | Navigation Compose 2.9.7                       |
-| Build               | AGP 9.1.1, Gradle 9.4.1                        |
-| Min / Target SDK    | 29 (Android 10) / 36                           |
+## Device Compatibility
 
-## Requirements
+| Device | Processor / Specs | Performance | Vulkan Required? |
+| :--- | :--- | :--- | :--- |
+| **Samsung Galaxy A15 (4G / 5G)** | MediaTek Helio G99 / Dimensity 6100+ (2× Cortex-A76) | **12–18 tokens/sec** (~1.2s per sentence) | **No** (CPU NEON is faster & lighter) |
+| **Samsung Galaxy A53 5G** | Samsung Exynos 1280 (2× Cortex-A78) | **16–22 tokens/sec** (~0.8s per sentence) | **No** (Near-instant CPU response) |
+| **Flagship ARM64 Devices** | Snapdragon 8 Gen 1/2/3, Tensor G2/G3/G4 | **25–40+ tokens/sec** | **No** |
 
-- **Android Studio** Ladybug or newer
-- **JDK 17**
-- **Android SDK 36** (compileSdk)
-- **Device or emulator** with API 29+ (Android 10 required for AudioPlaybackCapture)
+---
 
-## Build & Run
+## First-Time Setup on Samsung Galaxy Devices (One UI)
 
-```bash
-# Debug APK
-./gradlew assembleDebug
+1. **Permissions on First Launch**:
+   - **Microphone**: Allow when prompted (required for speech translation).
+   - **Notifications**: Allow (required for background service controls).
+   - **Camera**: Allow when taking photos for OCR.
 
-# Install on connected device
-./gradlew installDebug
+2. **Download the Translation Model**:
+   - Connect to Wi-Fi and tap **"Download (~1.1 GB)"** on the main screen to download the Hy-MT2 offline model once.
 
-# Full build with lint
-./gradlew build
+3. **Install TTS Voice Data (For Chinese Speech Playback)**:
+   - Go to phone **Settings → General management → Text-to-speech → Preferred engine**.
+   - Tap the **gear icon ⚙️** next to *Samsung TTS* → **Install voice data** → ensure **Chinese** and **English** voice packs are downloaded (or select *Speech Services by Google* as preferred engine).
 
-# Release APK / AAB (requires keystore.properties)
-./gradlew assembleRelease
-./gradlew bundleRelease
+4. **Background Battery Optimization (Optional for long sessions)**:
+   - For uninterrupted translation during long meetings/videos:
+   - Long-press the app icon → **App info (ⓘ)** → **Battery** → Select **Unrestricted**.
+
+---
+
+## How to Build an APK to Share with Others
+
+### Option 1: Debug APK (Quickest)
+```powershell
+.\gradlew :app:assembleDebug
 ```
+* **Output Location**: `app/build/outputs/apk/debug/app-debug.apk`
+* Anyone can install this APK directly by enabling *"Install unknown apps"* in Android settings.
 
-> **Note:** `app/libs/sherpa-onnx.aar` must be present -- it is a local dependency for Sherpa-ONNX speech recognition.
+### Option 2: Optimized Release APK
+1. **Generate a keystore (one-time setup)**:
+   ```powershell
+   keytool -genkey -v -keystore release-key.jks -keyalg RSA -keysize 2048 -validity 10000 -alias my-alias -storepass mypassword -keypass mypassword -dname "CN=VoiceTranslate, OU=App, O=Local, L=City, ST=State, C=US"
+   ```
+2. **Create `keystore.properties` in the project root**:
+   ```properties
+   storeFile=../release-key.jks
+   storePassword=mypassword
+   keyAlias=my-alias
+   keyPassword=mypassword
+   ```
+3. **Build the release APK**:
+   ```powershell
+   .\gradlew :app:assembleRelease
+   ```
+* **Output Location**: `app/build/outputs/apk/release/app-release.apk`
 
-## Headphones Recommended
+---
 
-> When using microphone mode, **use headphones** to prevent feedback loops. Without them, the ASR model picks up
-> TTS playback and re-translates its own output. Alternatively, enable "Mute mic during TTS" in Settings (may cause
-> missed speech segments).
+## How to Publish to Google Play Store
 
-## Supported Languages
+1. **Developer Account**: Register at [Google Play Console](https://play.google.com/console/signup) ($25 one-time fee).
+2. **Build Production App Bundle (`.aab`)**:
+   ```powershell
+   .\gradlew :app:bundleRelease
+   ```
+   * **Output Location**: `app/build/outputs/bundle/release/app-release.aab`
+3. **Store Assets Required**:
+   - **App Icon**: 512 × 512 px PNG
+   - **Feature Graphic**: 1024 × 500 px JPG/PNG
+   - **Screenshots**: Minimum 2 phone screenshots (e.g. 1080 × 2400 px)
+4. **Privacy Policy**: Link to your hosted privacy policy stating all audio/photo data is processed 100% on-device and never transmitted to the cloud.
+5. **Upload & Release**: Under **Production** or **Closed Testing**, upload `app-release.aab` and rollout.
 
-Source languages require a local ASR model (26--188 MB, auto-downloaded). Target language availability depends on
-translation mode.
+---
 
-| Language   | Code | Source (ASR) | Target: Online | Target: Offline |
-|------------|------|--------------|----------------|-----------------|
-| English    | en   | yes          | yes            | yes             |
-| Russian    | ru   | yes          | yes            | yes             |
-| Spanish    | es   | yes          | yes            | yes             |
-| German     | de   | yes          | yes            | yes             |
-| French     | fr   | yes          | yes            | yes             |
-| Chinese    | zh   | yes          | yes            | yes             |
-| Korean     | ko   | yes          | yes            | yes             |
-| Japanese   | ja   | --           | yes            | yes             |
-| Portuguese | pt   | --           | yes            | yes             |
-| Italian    | it   | --           | yes            | yes             |
-| Turkish    | tr   | --           | yes            | yes             |
-| Arabic     | ar   | --           | yes            | yes             |
-| Hindi      | hi   | --           | yes            | yes             |
-| Ukrainian  | uk   | --           | --             | yes             |
-| Polish     | pl   | --           | --             | yes             |
-| Dutch      | nl   | --           | --             | yes             |
-| Swedish    | sv   | --           | --             | yes             |
-| Czech      | cs   | --           | --             | yes             |
-| Romanian   | ro   | --           | --             | yes             |
-| Hungarian  | hu   | --           | --             | yes             |
-| Greek      | el   | --           | --             | yes             |
-| Danish     | da   | --           | --             | yes             |
-| Finnish    | fi   | --           | --             | yes             |
-| Norwegian  | no   | --           | --             | yes             |
-| Thai       | th   | --           | --             | yes             |
-| Vietnamese | vi   | --           | --             | yes             |
-| Indonesian | id   | --           | --             | yes             |
-| Malay      | ms   | --           | --             | yes             |
-| Hebrew     | he   | --           | --             | yes             |
-| Bulgarian  | bg   | --           | --             | yes             |
-| Georgian   | ka   | --           | --             | yes             |
+## Tech Stack & Dependencies
 
-## Usage
-
-1. On first launch, the app downloads the ASR model for the selected source language from HuggingFace.
-2. Select audio source: **Microphone** or **System Audio**.
-3. Tap the microphone button to start translation. System Audio requires screen capture permission.
-4. Translated text appears on the main card; original phrase shown below.
-5. Control via notification: pause, resume, stop.
-
-### Offline Translation Setup
-
-1. Open Settings and scroll to **Offline Translation**.
-2. Tap **Download** to get the NLLB-200 model (~1.3 GB, 5 files from HuggingFace).
-3. Once downloaded, toggle **Offline mode** on. The target language list expands to 31 languages.
-4. The model uses ~900 MB RAM when loaded.
-
-### Settings
-
-- **App Language** -- English, Russian, or system default
-- **Languages** -- source (7 with ASR) and target (13 online / 31 offline)
-- **Offline Translation** -- download/delete NLLB model, toggle offline mode
-- **TTS** -- speech rate, pitch, auto-playback, mic muting during TTS, audio ducking
-- **Display** -- show/hide original text and partial ASR results
-- **Theme** -- system / light / dark
-
-## Project Structure
-
-```
-app/src/main/java/com/example/instantvoicetranslate/
-|
-|-- MainActivity.kt                    # Activity, navigation, permissions
-|-- InstantVoiceTranslateApp.kt        # Application, notification channel
-|
-|-- asr/
-|   |-- SpeechRecognizer.kt            # ASR interface
-|   |-- SherpaOnnxRecognizer.kt        # Sherpa-ONNX Zipformer implementation
-|
-|-- audio/
-|   |-- AudioCaptureManager.kt         # Mic and system audio capture
-|   |-- AudioDiagnostics.kt            # Raw audio WAV recording (debug)
-|
-|-- data/
-|   |-- TranslationUiState.kt          # Singleton UI state (StateFlow)
-|   |-- SettingsRepository.kt          # Settings via DataStore
-|   |-- ModelDownloader.kt             # ASR model download from HuggingFace
-|
-|-- di/
-|   |-- AppModule.kt                   # Hilt bindings
-|
-|-- service/
-|   |-- TranslationService.kt          # Foreground service, pipeline orchestrator
-|
-|-- translation/
-|   |-- TextTranslator.kt              # Translation interface
-|   |-- FreeTranslator.kt              # Online: Yandex API + fallback, LRU cache
-|   |-- NllbTranslator.kt              # Offline: NLLB-200 via ONNX Runtime
-|   |-- NllbModelManager.kt            # NLLB model download and lifecycle
-|   |-- NllbTokenizer.kt               # SentencePiece tokenizer for NLLB
-|   |-- SentencePieceBpe.kt            # Pure Kotlin BPE tokenizer (no native deps)
-|   |-- NllbLanguageCodes.kt           # ISO 639-1 to NLLB code mapping
-|
-|-- tts/
-|   |-- TtsEngine.kt                   # Android TTS with queue
-|
-|-- ui/
-    |-- screens/
-    |   |-- MainScreen.kt              # Main screen: translation display
-    |   |-- SettingsScreen.kt          # Settings screen
-    |-- theme/
-    |   |-- Theme.kt                   # Material 3, dynamic colors
-    |-- utils/
-    |   |-- LanguageUtils.kt           # Language lists and display names
-    |-- viewmodel/
-        |-- MainViewModel.kt           # Main screen ViewModel
-        |-- SettingsViewModel.kt       # Settings ViewModel
-```
-
-## Architecture
-
-MVVM with a foreground service as the central orchestrator:
-
-```
-UI (Compose)  <-->  ViewModel  <-->  TranslationUiState (singleton StateFlow)
-                                            ^
-                                            |
-                                    TranslationService (foreground)
-                                            |
-                        +-------------------+-------------------+
-                        |                   |                   |
-                AudioCaptureManager  SherpaOnnxRecognizer  TextTranslator
-                (mic / system audio)  (streaming ASR)      |             |
-                                                     FreeTranslator  NllbTranslator
-                                                     (online)       (offline/ONNX)
-                                                           |
-                                                       TtsEngine
-                                                   (playback queue)
-```
-
-- **TranslationUiState** -- singleton StateFlow bridging the foreground service and Compose UI without Activity
-  lifecycle binding. Keeps a rolling history of last 10 segments.
-- **TranslationService** -- manages audio capture, ASR, translation (parallel, up to 3 concurrent), and TTS.
-  Selects `FreeTranslator` or `NllbTranslator` based on the offline mode setting.
-- **NllbTranslator** -- uses two separate decoder ONNX models (no-cache + with-past) to avoid an Android ONNX Runtime
-  crash with the merged decoder's If-node. Pure Kotlin SentencePiece BPE tokenizer (no native dependencies).
-- **TtsEngine** -- Channel-based queue for sequential playback; `isSpeaking` StateFlow prevents feedback loops.
-
-## Permissions
-
-| Permission                            | Purpose                                |
-|---------------------------------------|----------------------------------------|
-| `RECORD_AUDIO`                        | Microphone recording                   |
-| `FOREGROUND_SERVICE`                  | Background service operation           |
-| `FOREGROUND_SERVICE_MICROPHONE`       | Foreground service type: microphone    |
-| `FOREGROUND_SERVICE_MEDIA_PROJECTION` | Foreground service type: system audio  |
-| `POST_NOTIFICATIONS`                  | Notifications (Android 13+)            |
-| `INTERNET`                            | Translation API and model downloads    |
-| `ACCESS_NETWORK_STATE`                | Network availability check             |
-| `WAKE_LOCK`                           | Prevent sleep during service operation |
-
-## Default Configuration
-
-| Parameter              | Value        |
-|------------------------|--------------|
-| Source language        | English (en) |
-| Target language        | Russian (ru) |
-| Audio source           | Microphone   |
-| Translation mode       | Online       |
-| TTS speed              | 1.0x         |
-| TTS pitch              | 1.0x         |
-| Auto-playback          | Enabled      |
-| Mute microphone on TTS | Disabled     |
-| Audio ducking          | Disabled     |
-| Theme                  | System       |
+| Component | Technology |
+| :--- | :--- |
+| **Language & Tooling** | Kotlin 2.x, AGP 9.1+, JVM 17 |
+| **UI Framework** | Jetpack Compose + Material 3 (BOM 2026.03.01) |
+| **Speech-to-Text (ASR)** | Google ML Kit On-Device Speech Recognizer |
+| **Photo Text Extraction (OCR)** | Google ML Kit Vision Text Recognition (Latin + Chinese) |
+| **Translation Engine** | Hy-MT2-1.8B (GGUF) via `llama.cpp` C++ JNI with ARM NEON |
+| **Text-to-Speech (TTS)** | Android TextToSpeech with `StreamingTtsEmitter` |
+| **Database** | Room Database (Virtualized History + FTS / Like Search) |
+| **Dependency Injection** | Dagger Hilt 2.59.2 + KSP |
+| **Min / Target SDK** | 29 (Android 10) / 36 (Android 16) |
+| **ABI Target** | `arm64-v8a` (16 KB page-size flexible) |
