@@ -20,8 +20,6 @@ import com.example.instantvoicetranslate.data.ModelDownloader
 import com.example.instantvoicetranslate.data.SettingsRepository
 import com.example.instantvoicetranslate.data.TranslationUiState
 import com.example.instantvoicetranslate.data.history.TranslationHistoryRepository
-import com.example.instantvoicetranslate.capture.captureScreen
-import com.example.instantvoicetranslate.ocr.OcrTextRecognizer
 import com.example.instantvoicetranslate.translation.TextTranslator
 import com.example.instantvoicetranslate.tts.TtsEngine
 import dagger.hilt.android.AndroidEntryPoint
@@ -34,7 +32,6 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import javax.inject.Inject
 
@@ -47,7 +44,6 @@ class TranslationService : Service() {
         const val ACTION_STOP = "com.example.instantvoicetranslate.STOP"
         const val ACTION_PAUSE = "com.example.instantvoicetranslate.PAUSE"
         const val ACTION_RESUME = "com.example.instantvoicetranslate.RESUME"
-        const val ACTION_CAPTURE_SCREEN = "com.example.instantvoicetranslate.CAPTURE_SCREEN"
         const val EXTRA_AUDIO_SOURCE = "audio_source"
         const val EXTRA_PROJECTION_RESULT_CODE = "projection_result_code"
         const val EXTRA_PROJECTION_DATA = "projection_data"
@@ -62,14 +58,11 @@ class TranslationService : Service() {
     @Inject lateinit var settingsRepository: SettingsRepository
     @Inject lateinit var modelDownloader: ModelDownloader
     @Inject lateinit var translationHistoryRepository: TranslationHistoryRepository
-    @Inject lateinit var ocrTextRecognizer: OcrTextRecognizer
 
     private val serviceScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     private var pipelineJob: Job? = null
-    private var screenCaptureJob: Job? = null
     private var isPaused = false
     private var currentAudioSource = AudioCaptureManager.Source.MICROPHONE
-    private var isScreenCapture = false
 
     /** Last translated segment, used as context for the next translation. */
     @Volatile
@@ -88,93 +81,11 @@ class TranslationService : Service() {
                 }
                 startPipeline(intent)
             }
-            ACTION_CAPTURE_SCREEN -> startScreenCapture(intent)
             ACTION_STOP -> stopPipeline()
             ACTION_PAUSE -> pausePipeline()
             ACTION_RESUME -> resumePipeline()
         }
         return START_STICKY
-    }
-
-    private fun startScreenCapture(intent: Intent) {
-        if (uiState.isRunning.value || screenCaptureJob?.isActive == true) {
-            uiState.setError("Stop voice translation before capturing the screen")
-            return
-        }
-        val resultCode = intent.getIntExtra(EXTRA_PROJECTION_RESULT_CODE, Int.MIN_VALUE)
-        @Suppress("DEPRECATION")
-        val data = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            intent.getParcelableExtra(EXTRA_PROJECTION_DATA, Intent::class.java)
-        } else {
-            intent.getParcelableExtra(EXTRA_PROJECTION_DATA)
-        }
-        if (resultCode != Activity.RESULT_OK || data == null) {
-            uiState.setError("Screen capture permission not granted")
-            return
-        }
-
-        isScreenCapture = true
-        uiState.setCapturingScreen(true)
-        startForegroundNotification()
-        screenCaptureJob = serviceScope.launch {
-            var projection: android.media.projection.MediaProjection? = null
-            try {
-                val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                projection = manager.getMediaProjection(resultCode, data)
-                    ?: error("Unable to start screen capture")
-                val bitmap = withTimeoutOrNull(2_500) { captureScreen(projection, this@TranslationService) }
-                    ?: error("Timed out waiting for a screen frame")
-                val settings = settingsRepository.settings.first()
-                val lines = try {
-                    ocrTextRecognizer.recognize(bitmap, settings.sourceLanguage)
-                        .map { it.text.trim() }
-                        .filter { it.isNotBlank() }
-                        .distinct()
-                } finally {
-                    bitmap.recycle()
-                }
-                if (lines.isEmpty()) {
-                    uiState.setError("No ${if (settings.sourceLanguage.startsWith("zh")) "Chinese" else "English"} text found")
-                    return@launch
-                }
-
-                var previousTranslation: String? = null
-                for (line in lines) {
-                    uiState.updateOriginal(line)
-                    val result = translator.translate(
-                        text = line,
-                        from = settings.sourceLanguage,
-                        to = settings.targetLanguage,
-                        previousTranslation = previousTranslation,
-                        onToken = { partial -> uiState.updateSegmentTranslation(line, partial) },
-                    )
-                    result.onSuccess { translated ->
-                        previousTranslation = translated
-                        uiState.updateTranslated(translated)
-                        uiState.completeSegment(line, translated)
-                        translationHistoryRepository.save(
-                            line,
-                            translated,
-                            settings.sourceLanguage,
-                            settings.targetLanguage,
-                        )
-                        if (settings.autoSpeak) ttsEngine.speak(translated)
-                    }.onFailure { error ->
-                        Log.e(TAG, "Screen OCR translation failed", error)
-                        uiState.setError("Translation failed: ${error.message}")
-                    }
-                }
-            } catch (error: Exception) {
-                Log.e(TAG, "Screen capture failed", error)
-                uiState.setError("Screen capture failed: ${error.message}")
-            } finally {
-                projection?.stop()
-                isScreenCapture = false
-                uiState.setCapturingScreen(false)
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-            }
-        }
     }
 
     private fun startPipeline(intent: Intent) {
@@ -382,20 +293,17 @@ class TranslationService : Service() {
         val notification = buildNotification(paused = false)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val serviceType = when {
-                isScreenCapture -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-                else -> when (currentAudioSource) {
+            val serviceType = when (currentAudioSource) {
                 AudioCaptureManager.Source.MICROPHONE ->
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
                 AudioCaptureManager.Source.SYSTEM_AUDIO ->
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
                             ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-                }
             }
             startForeground(NOTIFICATION_ID, notification, serviceType)
         } else {
             // API 29: FOREGROUND_SERVICE_TYPE_MICROPHONE not available
-            if (isScreenCapture || currentAudioSource == AudioCaptureManager.Source.SYSTEM_AUDIO) {
+            if (currentAudioSource == AudioCaptureManager.Source.SYSTEM_AUDIO) {
                 startForeground(
                     NOTIFICATION_ID, notification,
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION

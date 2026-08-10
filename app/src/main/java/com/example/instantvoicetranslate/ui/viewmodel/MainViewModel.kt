@@ -2,6 +2,9 @@ package com.example.instantvoicetranslate.ui.viewmodel
 
 import android.app.Application
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
+import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -13,9 +16,11 @@ import com.example.instantvoicetranslate.data.SettingsRepository
 import com.example.instantvoicetranslate.data.TranslationUiState
 import com.example.instantvoicetranslate.data.history.TranslationHistoryEntry
 import com.example.instantvoicetranslate.data.history.TranslationHistoryRepository
+import com.example.instantvoicetranslate.ocr.OcrTextRecognizer
 import com.example.instantvoicetranslate.service.TranslationService
 import com.example.instantvoicetranslate.translation.HyMt2ModelManager
 import com.example.instantvoicetranslate.translation.LlamaCppEngine
+import com.example.instantvoicetranslate.translation.TextTranslator
 import com.example.instantvoicetranslate.tts.TtsEngine
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.delay
@@ -47,6 +52,8 @@ class MainViewModel @Inject constructor(
     private val ttsEngine: TtsEngine,
     private val llamaCppEngine: LlamaCppEngine,
     private val translationHistoryRepository: TranslationHistoryRepository,
+    private val ocrTextRecognizer: OcrTextRecognizer,
+    private val translator: TextTranslator,
 ) : AndroidViewModel(application) {
 
     companion object {
@@ -57,7 +64,7 @@ class MainViewModel @Inject constructor(
 
     val isStarting: StateFlow<Boolean> = translationUiState.isStarting
     val isRunning: StateFlow<Boolean> = translationUiState.isRunning
-    val isCapturingScreen: StateFlow<Boolean> = translationUiState.isCapturingScreen
+    val isProcessingImage: StateFlow<Boolean> = translationUiState.isProcessingImage
     val partialText: StateFlow<String> = translationUiState.partialText
     val originalText: StateFlow<String> = translationUiState.originalText
     val translatedText: StateFlow<String> = translationUiState.translatedText
@@ -198,14 +205,68 @@ class MainViewModel @Inject constructor(
         application.startForegroundService(intent)
     }
 
-    /** Starts one on-device OCR pass over a user-approved screen capture. */
-    fun captureScreen(resultCode: Int, data: Intent) {
-        val intent = Intent(application, TranslationService::class.java).apply {
-            action = TranslationService.ACTION_CAPTURE_SCREEN
-            putExtra(TranslationService.EXTRA_PROJECTION_RESULT_CODE, resultCode)
-            putExtra(TranslationService.EXTRA_PROJECTION_DATA, data)
+    /** Extracts and translates text from a user-selected or camera-captured image. */
+    fun processImage(uri: Uri) {
+        if (translationUiState.isRunning.value || translationUiState.isProcessingImage.value) return
+        translationUiState.setProcessingImage(true)
+        viewModelScope.launch {
+            var bitmap: Bitmap? = null
+            try {
+                val currentSettings = settingsRepository.settings.first()
+                val loadedBitmap = withContext(Dispatchers.IO) { decodeImage(uri) }
+                bitmap = loadedBitmap
+                val lines = withContext(Dispatchers.Default) {
+                    ocrTextRecognizer.recognize(loadedBitmap, currentSettings.sourceLanguage)
+                        .map { it.text.trim() }
+                        .filter { it.isNotBlank() }
+                        .distinct()
+                }
+                if (lines.isEmpty()) {
+                    translationUiState.setError("No text found in this image")
+                    return@launch
+                }
+                var previousTranslation: String? = null
+                for (line in lines) {
+                    translationUiState.updateOriginal(line)
+                    translator.translate(
+                        text = line,
+                        from = currentSettings.sourceLanguage,
+                        to = currentSettings.targetLanguage,
+                        previousTranslation = previousTranslation,
+                        onToken = { partial -> translationUiState.updateSegmentTranslation(line, partial) },
+                    ).onSuccess { translated ->
+                        previousTranslation = translated
+                        translationUiState.updateTranslated(translated)
+                        translationUiState.completeSegment(line, translated)
+                        translationHistoryRepository.save(
+                            line, translated, currentSettings.sourceLanguage, currentSettings.targetLanguage,
+                        )
+                        if (currentSettings.autoSpeak) ttsEngine.speak(translated)
+                    }.onFailure { error ->
+                        Log.e(TAG, "Image translation failed", error)
+                        translationUiState.setError("Translation failed: ${error.message}")
+                    }
+                }
+            } catch (error: Exception) {
+                Log.e(TAG, "Image OCR failed", error)
+                translationUiState.setError("Image OCR failed: ${error.message}")
+            } finally {
+                bitmap?.recycle()
+                translationUiState.setProcessingImage(false)
+            }
         }
-        application.startForegroundService(intent)
+    }
+
+    private fun decodeImage(uri: Uri): Bitmap {
+        val source = ImageDecoder.createSource(application.contentResolver, uri)
+        return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            val largestSide = maxOf(info.size.width, info.size.height)
+            if (largestSide > 2_048) {
+                val scale = 2_048f / largestSide
+                decoder.setTargetSize((info.size.width * scale).toInt(), (info.size.height * scale).toInt())
+            }
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        }
     }
 
     /**

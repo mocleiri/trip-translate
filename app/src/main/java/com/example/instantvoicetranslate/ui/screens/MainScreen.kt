@@ -2,7 +2,9 @@ package com.example.instantvoicetranslate.ui.screens
 
 import android.app.Activity
 import android.content.Context
+import android.net.Uri
 import android.media.projection.MediaProjectionManager
+import androidx.core.content.FileProvider
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -74,6 +76,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -83,7 +86,7 @@ fun MainScreen(
 ) {
     val isStarting by viewModel.isStarting.collectAsStateWithLifecycle()
     val isRunning by viewModel.isRunning.collectAsStateWithLifecycle()
-    val isCapturingScreen by viewModel.isCapturingScreen.collectAsStateWithLifecycle()
+    val isProcessingImage by viewModel.isProcessingImage.collectAsStateWithLifecycle()
     val partialText by viewModel.partialText.collectAsStateWithLifecycle()
     val segments by viewModel.segments.collectAsStateWithLifecycle()
     val translationHistory by viewModel.translationHistory.collectAsStateWithLifecycle()
@@ -107,12 +110,13 @@ fun MainScreen(
         }
     }
 
-    val screenCaptureLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
-            viewModel.captureScreen(result.resultCode, result.data!!)
-        }
+    val imagePickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        uri?.let(viewModel::processImage)
+    }
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
+        pendingCameraUri?.takeIf { saved }?.let(viewModel::processImage)
+        pendingCameraUri = null
     }
 
     LaunchedEffect(error) {
@@ -213,25 +217,44 @@ fun MainScreen(
             )
 
             Spacer(modifier = Modifier.height(8.dp))
-            FilledTonalButton(
-                onClick = {
-                    val projectionManager = context.getSystemService(
-                        Context.MEDIA_PROJECTION_SERVICE
-                    ) as MediaProjectionManager
-                    screenCaptureLauncher.launch(projectionManager.createScreenCaptureIntent())
-                },
-                enabled = modelStatus is ModelStatus.Ready &&
-                    !isRunning && !isStarting && !isCapturingScreen,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                if (isCapturingScreen) {
+            if (isProcessingImage) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Capturing and translating screen…")
-                } else {
-                    Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Capture screen")
+                    Text("Extracting and translating photo…")
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilledTonalButton(
+                        onClick = { imagePickerLauncher.launch("image/*") },
+                        enabled = modelStatus is ModelStatus.Ready && !isRunning && !isStarting,
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Choose photo") }
+                    FilledTonalButton(
+                        onClick = {
+                            val photoDir = File(context.cacheDir, "ocr-photos").apply { mkdirs() }
+                            val photo = File.createTempFile("sign-", ".jpg", photoDir)
+                            pendingCameraUri = FileProvider.getUriForFile(
+                                context,
+                                "${context.packageName}.fileprovider",
+                                photo,
+                            )
+                            cameraLauncher.launch(pendingCameraUri!!)
+                        },
+                        enabled = modelStatus is ModelStatus.Ready && !isRunning && !isStarting,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Take photo")
+                    }
                 }
             }
 
