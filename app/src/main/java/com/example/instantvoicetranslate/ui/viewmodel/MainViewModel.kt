@@ -395,12 +395,6 @@ class MainViewModel @Inject constructor(
         }
     }
 
-    fun deleteHistoryEntryById(id: Long) {
-        viewModelScope.launch {
-            translationHistoryRepository.delete(id)
-        }
-    }
-
     fun clearAllHistory() {
         viewModelScope.launch {
             translationHistoryRepository.clear()

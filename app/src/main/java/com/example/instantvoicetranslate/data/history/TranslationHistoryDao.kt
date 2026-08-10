@@ -25,10 +25,6 @@ interface TranslationHistoryDao {
     @Query("UPDATE translation_history SET deleted = 1 WHERE id = :id")
     suspend fun markDeleted(id: Long)
 
-    @Query("DELETE FROM translation_history WHERE id = :id")
-    suspend fun deleteById(id: Long)
-
     @Query("DELETE FROM translation_history")
     suspend fun clear()
 }
-
