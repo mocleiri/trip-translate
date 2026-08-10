@@ -38,12 +38,24 @@ class OcrTextRecognizer @Inject constructor() {
         }
         val result = recognizer.process(InputImage.fromBitmap(bitmap, 0)).await()
         return result.textBlocks.flatMap { block ->
-            block.lines.map { line ->
-                OcrTextBlock(
-                    text = line.text.trim(),
-                    bounds = line.boundingBox,
-                    confidence = line.confidence,
-                )
+            block.lines.flatMap { line ->
+                if (line.elements.isNotEmpty()) {
+                    line.elements.map { element ->
+                        OcrTextBlock(
+                            text = element.text.trim(),
+                            bounds = element.boundingBox ?: line.boundingBox,
+                            confidence = element.confidence ?: line.confidence,
+                        )
+                    }
+                } else {
+                    listOf(
+                        OcrTextBlock(
+                            text = line.text.trim(),
+                            bounds = line.boundingBox,
+                            confidence = line.confidence,
+                        )
+                    )
+                }
             }
         }.filter { it.text.isNotBlank() }
     }

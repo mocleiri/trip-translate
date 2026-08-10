@@ -61,7 +61,11 @@ class MainViewModel @Inject constructor(
 ) : AndroidViewModel(application) {
 
     data class ImageOcrCandidate(val id: Int, val text: String, val bounds: Rect, val selected: Boolean)
-    data class ImageOcrReview(val bitmap: Bitmap, val candidates: List<ImageOcrCandidate>)
+    data class ImageOcrReview(
+        val bitmap: Bitmap,
+        val candidates: List<ImageOcrCandidate>,
+        val chineseOnly: Boolean = false,
+    )
 
     companion object {
         private const val TAG = "MainViewModel"
@@ -282,13 +286,53 @@ class MainViewModel @Inject constructor(
     /** Changes candidate selection without replacing or reprocessing the reviewed image. */
     fun setAllImageCandidates(selected: Boolean) {
         _imageOcrReview.value = _imageOcrReview.value?.let { review ->
-            review.copy(candidates = review.candidates.map { it.copy(selected = selected) })
+            review.copy(candidates = review.candidates.map { candidate ->
+                if (selected && review.chineseOnly) candidate.copy(selected = candidate.text.containsChinese())
+                else candidate.copy(selected = selected)
+            })
+        }
+    }
+
+    fun toggleChineseOnly() {
+        _imageOcrReview.value = _imageOcrReview.value?.let { review ->
+            val newChineseOnly = !review.chineseOnly
+            review.copy(
+                chineseOnly = newChineseOnly,
+                candidates = review.candidates.map { candidate ->
+                    if (newChineseOnly) {
+                        candidate.copy(selected = candidate.selected && candidate.text.containsChinese())
+                    } else {
+                        candidate
+                    }
+                }
+            )
+        }
+    }
+
+    fun selectCandidatesInBounds(roiBounds: Rect) {
+        _imageOcrReview.value = _imageOcrReview.value?.let { review ->
+            review.copy(
+                candidates = review.candidates.map { candidate ->
+                    val intersects = Rect.intersects(candidate.bounds, roiBounds)
+                    if (intersects) {
+                        if (review.chineseOnly) candidate.copy(selected = candidate.text.containsChinese())
+                        else candidate.copy(selected = true)
+                    } else {
+                        candidate.copy(selected = false)
+                    }
+                }
+            )
         }
     }
 
     fun translateSelectedImageText() {
         val review = _imageOcrReview.value ?: return
-        val selected = review.candidates.filter { it.selected }.map { it.text }
+        val selectedRaw = review.candidates.filter { it.selected }.map { it.text }
+        val selected = if (review.chineseOnly) {
+            selectedRaw.map { it.extractChineseCharacters() }.filter { it.isNotBlank() }
+        } else {
+            selectedRaw
+        }
         if (selected.isEmpty() || translationUiState.isProcessingImage.value) {
             if (selected.isEmpty()) translationUiState.setError("Select at least one text line")
             return
@@ -351,6 +395,14 @@ class MainViewModel @Inject constructor(
     }
 
     private fun String.containsChinese(): Boolean = any { it.code in 0x3400..0x9FFF || it.code in 0xF900..0xFAFF }
+
+    private fun String.extractChineseCharacters(): String {
+        return filter { char ->
+            char.code in 0x3400..0x9FFF ||
+            char.code in 0xF900..0xFAFF ||
+            char in "，。！？；：“”‘’（）《》、\n "
+        }.trim()
+    }
 
     /**
      * Safety net: if the pipeline never reaches running state within the timeout,

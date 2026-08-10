@@ -42,6 +42,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -70,6 +71,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.aspectRatio
@@ -292,7 +294,10 @@ fun MainScreen(
                     review = review,
                     translating = isProcessingImage,
                     onToggle = viewModel::toggleImageCandidate,
+                    onSelectAll = { viewModel.setAllImageCandidates(true) },
                     onDeselectAll = { viewModel.setAllImageCandidates(false) },
+                    onToggleChineseOnly = viewModel::toggleChineseOnly,
+                    onSelectInBounds = viewModel::selectCandidatesInBounds,
                     onTranslate = viewModel::translateSelectedImageText,
                     onDismiss = viewModel::dismissImageReview,
                 )
@@ -483,12 +488,18 @@ fun MainScreen(
     }
 }
 
+private enum class CropHandle { NONE, TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT, CENTER }
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ImageOcrReviewPanel(
     review: MainViewModel.ImageOcrReview,
     translating: Boolean,
     onToggle: (Int) -> Unit,
+    onSelectAll: () -> Unit,
     onDeselectAll: () -> Unit,
+    onToggleChineseOnly: () -> Unit,
+    onSelectInBounds: (android.graphics.Rect) -> Unit,
     onTranslate: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -499,6 +510,24 @@ private fun ImageOcrReviewPanel(
         if (bitmap.height > 0) (bitmap.width.toFloat() / bitmap.height.toFloat()).coerceIn(0.4f, 2.5f) else 1f
     }
     val selectedCount = review.candidates.count { it.selected }
+
+    // Interactive Pull Selection Box state (normalized 0f..1f within container)
+    var cropMode by remember { mutableStateOf(false) }
+    var boxLeft by remember(bitmap) { mutableStateOf(0.15f) }
+    var boxTop by remember(bitmap) { mutableStateOf(0.25f) }
+    var boxRight by remember(bitmap) { mutableStateOf(0.85f) }
+    var boxBottom by remember(bitmap) { mutableStateOf(0.75f) }
+    var activeHandle by remember { mutableStateOf(CropHandle.NONE) }
+
+    fun updateSelectionFromBox() {
+        val roi = android.graphics.Rect(
+            (boxLeft.coerceAtLeast(0f) * bitmap.width).toInt(),
+            (boxTop.coerceAtLeast(0f) * bitmap.height).toInt(),
+            (boxRight.coerceAtMost(1f) * bitmap.width).toInt(),
+            (boxBottom.coerceAtMost(1f) * bitmap.height).toInt(),
+        )
+        onSelectInBounds(roi)
+    }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -511,7 +540,7 @@ private fun ImageOcrReviewPanel(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    "Select text to translate",
+                    if (cropMode) "Pull corner handles over Chinese text" else "Tap text or use pull box",
                     style = MaterialTheme.typography.titleSmall,
                 )
                 Text(
@@ -523,47 +552,146 @@ private fun ImageOcrReviewPanel(
 
             Spacer(modifier = Modifier.height(6.dp))
 
+            // Control Bar: Pull Box Mode Toggle & Chinese Only Filter Toggle
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FilterChip(
+                    selected = cropMode,
+                    onClick = {
+                        cropMode = !cropMode
+                        if (cropMode) {
+                            scale = 1f
+                            pan = Offset.Zero
+                            updateSelectionFromBox()
+                        }
+                    },
+                    label = { Text(if (cropMode) "Pull Box Active" else "Pull Selection Box") },
+                )
+
+                FilterChip(
+                    selected = review.chineseOnly,
+                    onClick = onToggleChineseOnly,
+                    label = { Text(if (review.chineseOnly) "Chinese Only ✓" else "Chinese Only") },
+                )
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(aspectRatio)
                     .heightIn(max = 340.dp)
                     .clipToBounds()
-                    .pointerInput(review.candidates, scale, pan) {
-                        detectTapGestures(
-                            onDoubleTap = {
-                                if (scale > 1.2f) {
-                                    scale = 1f
-                                    pan = Offset.Zero
-                                } else {
-                                    scale = 2.5f
+                    .pointerInput(cropMode, review.candidates, scale, pan) {
+                        if (!cropMode) {
+                            detectTapGestures(
+                                onDoubleTap = {
+                                    if (scale > 1.2f) {
+                                        scale = 1f
+                                        pan = Offset.Zero
+                                    } else {
+                                        scale = 2.5f
+                                    }
+                                },
+                                onTap = { tap ->
+                                    val transformedX = (tap.x - size.width / 2f - pan.x) / scale + size.width / 2f
+                                    val transformedY = (tap.y - size.height / 2f - pan.y) / scale + size.height / 2f
+                                    val scaleX = bitmap.width.toFloat() / size.width
+                                    val scaleY = bitmap.height.toFloat() / size.height
+                                    review.candidates.lastOrNull { candidate ->
+                                        candidate.bounds.contains((transformedX * scaleX).toInt(), (transformedY * scaleY).toInt())
+                                    }?.let { onToggle(it.id) }
                                 }
-                            },
-                            onTap = { tap ->
-                                val transformedX = (tap.x - size.width / 2f - pan.x) / scale + size.width / 2f
-                                val transformedY = (tap.y - size.height / 2f - pan.y) / scale + size.height / 2f
-                                val scaleX = bitmap.width.toFloat() / size.width
-                                val scaleY = bitmap.height.toFloat() / size.height
-                                review.candidates.lastOrNull { candidate ->
-                                    candidate.bounds.contains((transformedX * scaleX).toInt(), (transformedY * scaleY).toInt())
-                                }?.let { onToggle(it.id) }
-                            }
-                        )
+                            )
+                        }
                     }
-                    .pointerInput(bitmap) {
-                        detectTransformGestures { _, panChange, zoomChange, _ ->
-                            val newScale = (scale * zoomChange).coerceIn(1f, 5f)
-                            scale = newScale
-                            val maxPanX = (size.width * (newScale - 1f)) / 2f
-                            val maxPanY = (size.height * (newScale - 1f)) / 2f
-                            pan = if (newScale > 1f) {
-                                Offset(
-                                    (pan.x + panChange.x).coerceIn(-maxPanX, maxPanX),
-                                    (pan.y + panChange.y).coerceIn(-maxPanY, maxPanY),
-                                )
-                            } else {
-                                Offset.Zero
+                    .pointerInput(cropMode, bitmap) {
+                        if (!cropMode) {
+                            detectTransformGestures { _, panChange, zoomChange, _ ->
+                                val newScale = (scale * zoomChange).coerceIn(1f, 5f)
+                                scale = newScale
+                                val maxPanX = (size.width * (newScale - 1f)) / 2f
+                                val maxPanY = (size.height * (newScale - 1f)) / 2f
+                                pan = if (newScale > 1f) {
+                                    Offset(
+                                        (pan.x + panChange.x).coerceIn(-maxPanX, maxPanX),
+                                        (pan.y + panChange.y).coerceIn(-maxPanY, maxPanY),
+                                    )
+                                } else {
+                                    Offset.Zero
+                                }
                             }
+                        } else {
+                            detectDragGestures(
+                                onDragStart = { startPos ->
+                                    val w = size.width.toFloat()
+                                    val h = size.height.toFloat()
+                                    val touchThreshold = 45f
+
+                                    val tl = Offset(boxLeft * w, boxTop * h)
+                                    val tr = Offset(boxRight * w, boxTop * h)
+                                    val bl = Offset(boxLeft * w, boxBottom * h)
+                                    val br = Offset(boxRight * w, boxBottom * h)
+
+                                    activeHandle = when {
+                                        (startPos - tl).getDistance() <= touchThreshold -> CropHandle.TOP_LEFT
+                                        (startPos - tr).getDistance() <= touchThreshold -> CropHandle.TOP_RIGHT
+                                        (startPos - bl).getDistance() <= touchThreshold -> CropHandle.BOTTOM_LEFT
+                                        (startPos - br).getDistance() <= touchThreshold -> CropHandle.BOTTOM_RIGHT
+                                        startPos.x in (boxLeft * w)..(boxRight * w) && startPos.y in (boxTop * h)..(boxBottom * h) -> CropHandle.CENTER
+                                        else -> CropHandle.NONE
+                                    }
+                                },
+                                onDragEnd = {
+                                    activeHandle = CropHandle.NONE
+                                    updateSelectionFromBox()
+                                },
+                                onDragCancel = {
+                                    activeHandle = CropHandle.NONE
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    val w = size.width.toFloat()
+                                    val h = size.height.toFloat()
+                                    val dx = dragAmount.x / w
+                                    val dy = dragAmount.y / h
+
+                                    when (activeHandle) {
+                                        CropHandle.TOP_LEFT -> {
+                                            boxLeft = (boxLeft + dx).coerceIn(0f, boxRight - 0.05f)
+                                            boxTop = (boxTop + dy).coerceIn(0f, boxBottom - 0.05f)
+                                        }
+                                        CropHandle.TOP_RIGHT -> {
+                                            boxRight = (boxRight + dx).coerceIn(boxLeft + 0.05f, 1f)
+                                            boxTop = (boxTop + dy).coerceIn(0f, boxBottom - 0.05f)
+                                        }
+                                        CropHandle.BOTTOM_LEFT -> {
+                                            boxLeft = (boxLeft + dx).coerceIn(0f, boxRight - 0.05f)
+                                            boxBottom = (boxBottom + dy).coerceIn(boxTop + 0.05f, 1f)
+                                        }
+                                        CropHandle.BOTTOM_RIGHT -> {
+                                            boxRight = (boxRight + dx).coerceIn(boxLeft + 0.05f, 1f)
+                                            boxBottom = (boxBottom + dy).coerceIn(boxTop + 0.05f, 1f)
+                                        }
+                                        CropHandle.CENTER -> {
+                                            val bw = boxRight - boxLeft
+                                            val bh = boxBottom - boxTop
+                                            val newLeft = (boxLeft + dx).coerceIn(0f, 1f - bw)
+                                            val newTop = (boxTop + dy).coerceIn(0f, 1f - bh)
+                                            boxLeft = newLeft
+                                            boxTop = newTop
+                                            boxRight = newLeft + bw
+                                            boxBottom = newTop + bh
+                                        }
+                                        CropHandle.NONE -> {}
+                                    }
+                                    updateSelectionFromBox()
+                                }
+                            )
                         }
                     },
             ) {
@@ -587,18 +715,62 @@ private fun ImageOcrReviewPanel(
                         val scaleX = size.width / bitmap.width
                         val scaleY = size.height / bitmap.height
                         review.candidates.forEach { candidate ->
-                            val color = if (candidate.selected) Color(0xCC2E7D32) else Color(0xCCF57C00)
+                            val color = if (candidate.selected) Color(0xDD2E7D32) else Color(0x99F57C00)
                             drawRect(
                                 color = color,
                                 topLeft = Offset(candidate.bounds.left * scaleX, candidate.bounds.top * scaleY),
                                 size = Size(candidate.bounds.width() * scaleX, candidate.bounds.height() * scaleY),
-                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.5.dp.toPx()),
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx()),
                             )
                         }
                     }
                 }
 
-                if (scale > 1.1f) {
+                // Interactive Crop Overlay with 4 Corner Pull Knobs
+                if (cropMode) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val w = size.width
+                        val h = size.height
+                        val leftPx = boxLeft * w
+                        val topPx = boxTop * h
+                        val rightPx = boxRight * w
+                        val bottomPx = boxBottom * h
+
+                        // Semi-transparent highlight inside crop box
+                        drawRect(
+                            color = Color(0x3300E676),
+                            topLeft = Offset(leftPx, topPx),
+                            size = Size(rightPx - leftPx, bottomPx - topPx),
+                        )
+
+                        // Boundary stroke
+                        drawRect(
+                            color = Color(0xFF00E676),
+                            topLeft = Offset(leftPx, topPx),
+                            size = Size(rightPx - leftPx, bottomPx - topPx),
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.5.dp.toPx()),
+                        )
+
+                        // 4 corner pull handles
+                        val handleRadius = 9.dp.toPx()
+                        val handleColor = Color(0xFF00E676)
+                        val handleBorder = Color.White
+
+                        val corners = listOf(
+                            Offset(leftPx, topPx),
+                            Offset(rightPx, topPx),
+                            Offset(leftPx, bottomPx),
+                            Offset(rightPx, bottomPx),
+                        )
+
+                        corners.forEach { center ->
+                            drawCircle(color = handleBorder, radius = handleRadius + 2.dp.toPx(), center = center)
+                            drawCircle(color = handleColor, radius = handleRadius, center = center)
+                        }
+                    }
+                }
+
+                if (!cropMode && scale > 1.1f) {
                     Text(
                         "${String.format(java.util.Locale.US, "%.1fx", scale)}",
                         style = MaterialTheme.typography.labelSmall,
@@ -625,7 +797,9 @@ private fun ImageOcrReviewPanel(
                     Text("Discard")
                 }
                 FilledTonalButton(
-                    onClick = onDeselectAll,
+                    onClick = {
+                        if (selectedCount == 0) onSelectAll() else onDeselectAll()
+                    },
                     enabled = !translating,
                     modifier = Modifier.weight(1f),
                 ) {
