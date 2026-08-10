@@ -337,6 +337,10 @@ class MainViewModel @Inject constructor(
             if (selected.isEmpty()) translationUiState.setError("Select at least one text line")
             return
         }
+
+        // Dismiss photo review panel immediately so user returns to the main Chinese -> English view
+        dismissImageReview()
+
         translationUiState.setProcessingImage(true)
         imageTranslationJob = viewModelScope.launch {
             try {
