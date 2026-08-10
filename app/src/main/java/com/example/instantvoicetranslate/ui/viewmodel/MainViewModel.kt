@@ -77,7 +77,19 @@ class MainViewModel @Inject constructor(
     val originalText: StateFlow<String> = translationUiState.originalText
     val translatedText: StateFlow<String> = translationUiState.translatedText
     val segments = translationUiState.segments
-    val translationHistory: StateFlow<List<TranslationHistoryEntry>> = translationHistoryRepository.entries
+
+    private val _historySearchQuery = MutableStateFlow("")
+    val historySearchQuery: StateFlow<String> = _historySearchQuery.asStateFlow()
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val translationHistory: StateFlow<List<TranslationHistoryEntry>> = _historySearchQuery
+        .kotlinx.coroutines.flow.flatMapLatest { query ->
+            if (query.isBlank()) {
+                translationHistoryRepository.entries
+            } else {
+                translationHistoryRepository.search(query.trim())
+            }
+        }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val error: StateFlow<String?> = translationUiState.error
     val modelStatus: StateFlow<ModelStatus> = hyMt2ModelManager.status
@@ -264,6 +276,13 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    /** Changes candidate selection without replacing or reprocessing the reviewed image. */
+    fun setAllImageCandidates(selected: Boolean) {
+        _imageOcrReview.value = _imageOcrReview.value?.let { review ->
+            review.copy(candidates = review.candidates.map { it.copy(selected = selected) })
+        }
+    }
+
     fun translateSelectedImageText() {
         val review = _imageOcrReview.value ?: return
         val selected = review.candidates.filter { it.selected }.map { it.text }
@@ -363,6 +382,28 @@ class MainViewModel @Inject constructor(
                 ttsEngine.setVoiceByName(current.ttsVoice)
             }
             ttsEngine.speak(entry.translatedText)
+        }
+    }
+
+    fun updateHistorySearchQuery(query: String) {
+        _historySearchQuery.value = query
+    }
+
+    fun deleteHistoryEntry(entry: TranslationHistoryEntry) {
+        viewModelScope.launch {
+            translationHistoryRepository.markDeleted(entry.id)
+        }
+    }
+
+    fun deleteHistoryEntryById(id: Long) {
+        viewModelScope.launch {
+            translationHistoryRepository.delete(id)
+        }
+    }
+
+    fun clearAllHistory() {
+        viewModelScope.launch {
+            translationHistoryRepository.clear()
         }
     }
 

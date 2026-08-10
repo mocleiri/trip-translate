@@ -26,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -61,10 +62,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -276,6 +279,7 @@ fun MainScreen(
                     review = review,
                     translating = isProcessingImage,
                     onToggle = viewModel::toggleImageCandidate,
+                    onDeselectAll = { viewModel.setAllImageCandidates(false) },
                     onTranslate = viewModel::translateSelectedImageText,
                     onDismiss = viewModel::dismissImageReview,
                 )
@@ -413,6 +417,7 @@ fun MainScreen(
                 pendingSegments = segments.filter { !it.isComplete },
                 showOriginal = settings.showOriginalText,
                 onSpeak = viewModel::speakHistory,
+                onDelete = viewModel::deleteHistoryEntry,
                 modifier = Modifier.weight(1f),
             )
 
@@ -452,10 +457,13 @@ private fun ImageOcrReviewPanel(
     review: MainViewModel.ImageOcrReview,
     translating: Boolean,
     onToggle: (Int) -> Unit,
+    onDeselectAll: () -> Unit,
     onTranslate: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val bitmap = review.bitmap
+    var scale by remember(bitmap) { mutableStateOf(1f) }
+    var pan by remember(bitmap) { mutableStateOf(Offset.Zero) }
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(8.dp)) {
             Text("Tap detected lines to select them", style = MaterialTheme.typography.labelMedium)
@@ -465,31 +473,46 @@ private fun ImageOcrReviewPanel(
                     .height(220.dp)
                     .pointerInput(review.candidates) {
                         detectTapGestures { tap ->
+                            val transformedX = (tap.x - size.width / 2f - pan.x) / scale + size.width / 2f
+                            val transformedY = (tap.y - size.height / 2f - pan.y) / scale + size.height / 2f
                             val scaleX = bitmap.width.toFloat() / size.width
                             val scaleY = bitmap.height.toFloat() / size.height
                             review.candidates.lastOrNull { candidate ->
-                                candidate.bounds.contains((tap.x * scaleX).toInt(), (tap.y * scaleY).toInt())
+                                candidate.bounds.contains((transformedX * scaleX).toInt(), (transformedY * scaleY).toInt())
                             }?.let { onToggle(it.id) }
+                        }
+                    }
+                    .pointerInput(bitmap) {
+                        detectTransformGestures { _, panChange, zoomChange, _ ->
+                            scale = (scale * zoomChange).coerceIn(1f, 5f)
+                            pan = Offset(pan.x + panChange.x, pan.y + panChange.y)
                         }
                     },
             ) {
-                Image(
-                    bitmap = bitmap.asImageBitmap(),
-                    contentDescription = "Photo text candidates",
-                    contentScale = ContentScale.FillBounds,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val scaleX = size.width / bitmap.width
-                    val scaleY = size.height / bitmap.height
-                    review.candidates.forEach { candidate ->
-                        val color = if (candidate.selected) Color(0xAA1B5E20) else Color(0xAAF57C00)
-                        drawRect(
-                            color = color,
-                            topLeft = Offset(candidate.bounds.left * scaleX, candidate.bounds.top * scaleY),
-                            size = Size(candidate.bounds.width() * scaleX, candidate.bounds.height() * scaleY),
-                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.dp.toPx()),
-                        )
+                Box(Modifier.fillMaxSize().graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    translationX = pan.x
+                    translationY = pan.y
+                }) {
+                    Image(
+                        bitmap = bitmap.asImageBitmap(),
+                        contentDescription = "Photo text candidates",
+                        contentScale = ContentScale.FillBounds,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val scaleX = size.width / bitmap.width
+                        val scaleY = size.height / bitmap.height
+                        review.candidates.forEach { candidate ->
+                            val color = if (candidate.selected) Color(0xAA1B5E20) else Color(0xAAF57C00)
+                            drawRect(
+                                color = color,
+                                topLeft = Offset(candidate.bounds.left * scaleX, candidate.bounds.top * scaleY),
+                                size = Size(candidate.bounds.width() * scaleX, candidate.bounds.height() * scaleY),
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.dp.toPx()),
+                            )
+                        }
                     }
                 }
             }
@@ -499,6 +522,9 @@ private fun ImageOcrReviewPanel(
             ) {
                 FilledTonalButton(onClick = onDismiss, enabled = !translating, modifier = Modifier.weight(1f)) {
                     Text("Discard")
+                }
+                FilledTonalButton(onClick = onDeselectAll, enabled = !translating, modifier = Modifier.weight(1f)) {
+                    Text("Deselect all")
                 }
                 FilledTonalButton(onClick = onTranslate, enabled = !translating, modifier = Modifier.weight(1f)) {
                     Text("Translate selected")
@@ -514,6 +540,7 @@ private fun SegmentHistory(
     pendingSegments: List<TranslationUiState.Segment>,
     showOriginal: Boolean,
     onSpeak: (TranslationHistoryEntry) -> Unit,
+    onDelete: (TranslationHistoryEntry) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scrollState = rememberScrollState()
@@ -572,6 +599,7 @@ private fun SegmentHistory(
                                 entry = entry,
                                 showOriginal = showOriginal,
                                 onSpeak = { onSpeak(entry) },
+                                onDelete = { onDelete(entry) },
                             )
                         }
                     }
@@ -606,6 +634,7 @@ private fun HistoryEntry(
     entry: TranslationHistoryEntry,
     showOriginal: Boolean,
     onSpeak: () -> Unit,
+    onDelete: () -> Unit,
 ) {
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(modifier = Modifier.padding(12.dp)) {
@@ -627,6 +656,12 @@ private fun HistoryEntry(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.VolumeUp,
                         contentDescription = "Speak translation",
+                    )
+                }
+                IconButton(onClick = onDelete) {
+                    Icon(
+                        imageVector = Icons.Default.Delete,
+                        contentDescription = "Delete translation",
                     )
                 }
             }
