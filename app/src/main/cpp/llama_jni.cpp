@@ -1,18 +1,73 @@
 #include <jni.h>
 #include <android/log.h>
+#include <fcntl.h>
 #include <ggml-backend.h>
 #include <llama.h>
+#include <sched.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <mutex>
 #include <string>
 #include <string_view>
-#include <sys/stat.h>
 #include <vector>
 
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "llama-android", __VA_ARGS__)
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "llama-android", __VA_ARGS__)
+
+static void bind_to_performance_cores() {
+    long num_cores = sysconf(_SC_NPROCESSORS_CONF);
+    if (num_cores <= 4) return;
+
+    std::vector<std::pair<long, int>> core_freqs;
+    for (int i = 0; i < num_cores; ++i) {
+        char path[128];
+        snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", i);
+        FILE * f = fopen(path, "r");
+        long max_freq = 0;
+        if (f) {
+            if (fscanf(f, "%ld", &max_freq) != 1) max_freq = 0;
+            fclose(f);
+        }
+        if (max_freq <= 0) {
+            max_freq = (i >= num_cores / 2) ? 2000000 + i * 100000 : 1000000;
+        }
+        core_freqs.push_back({max_freq, i});
+    }
+
+    std::sort(core_freqs.rbegin(), core_freqs.rend());
+
+    cpu_set_t cpuset;
+    CPU_ZERO(&cpuset);
+    const size_t cores_to_bind = std::min<size_t>(6, core_freqs.size());
+    for (size_t i = 0; i < cores_to_bind; ++i) {
+        CPU_SET(core_freqs[i].second, &cpuset);
+    }
+
+    if (sched_setaffinity(0, sizeof(cpu_set_t), &cpuset) == 0) {
+        LOGI("Bound inference thread to %zu performance cores", cores_to_bind);
+    }
+}
+
+static void prefault_model_file(const std::string & model_path) {
+    int fd = open(model_path.c_str(), O_RDONLY);
+    if (fd >= 0) {
+        struct stat st{};
+        if (fstat(fd, &st) == 0 && st.st_size > 0) {
+            void * addr = mmap(nullptr, static_cast<size_t>(st.st_size), PROT_READ, MAP_SHARED, fd, 0);
+            if (addr != MAP_FAILED) {
+                madvise(addr, static_cast<size_t>(st.st_size), MADV_WILLNEED);
+                munmap(addr, static_cast<size_t>(st.st_size));
+                LOGI("Prefaulted model weights size=%lld with MADV_WILLNEED", static_cast<long long>(st.st_size));
+            }
+        }
+        close(fd);
+    }
+}
 
 static std::once_flag g_backend_init_flag;
 static void init_llama_backend_once() {
@@ -125,7 +180,8 @@ Java_com_example_instantvoicetranslate_translation_LlamaCppEngine_nativeLoad(
          model_path.c_str(), stat_ok ? "true" : "false",
          stat_ok ? static_cast<long long>(model_stat.st_size) : -1LL,
          context_size, threads, prompt_threads, model_params.n_gpu_layers);
-    log_backend_inventory();
+    bind_to_performance_cores();
+    prefault_model_file(model_path);
     engine->model = llama_model_load_from_file(model_path.c_str(), model_params);
     if (!engine->model) {
         LOGE("model load failed path=%s", model_path.c_str());
@@ -162,6 +218,7 @@ Java_com_example_instantvoicetranslate_translation_LlamaCppEngine_nativeGenerate
     auto * engine = reinterpret_cast<Engine *>(handle);
     if (!engine || !engine->model || !engine->context) return env->NewStringUTF("");
 
+    bind_to_performance_cores();
     const auto * vocab = llama_model_get_vocab(engine->model);
     const std::string input = jstring_to_string(env, prompt);
     const int token_capacity = static_cast<int>(llama_n_ctx(engine->context));
@@ -247,6 +304,7 @@ Java_com_example_instantvoicetranslate_translation_LlamaCppEngine_nativeGenerate
     auto * engine = reinterpret_cast<Engine *>(handle);
     if (!engine || !engine->model || !engine->context) return env->NewStringUTF("");
 
+    bind_to_performance_cores();
     const auto * vocab = llama_model_get_vocab(engine->model);
     const std::string prefix_text = jstring_to_string(env, prefix);
     const std::string suffix_text = jstring_to_string(env, suffix);
@@ -336,6 +394,7 @@ Java_com_example_instantvoicetranslate_translation_LlamaCppEngine_nativeGenerate
     auto * engine = reinterpret_cast<Engine *>(handle);
     if (!engine || !engine->model || !engine->context) return env->NewStringUTF("");
 
+    bind_to_performance_cores();
     const auto * vocab = llama_model_get_vocab(engine->model);
     const std::string prefix_text = jstring_to_string(env, prefix);
     const std::string suffix_text = jstring_to_string(env, suffix);

@@ -27,4 +27,5 @@ target_include_directories(llama-android PRIVATE
         llama.cpp/ggml/src
         llama.cpp/ggml/include)
 target_link_libraries(llama-android PRIVATE llama log android)
-target_compile_options(llama-android PRIVATE -Wno-deprecated-declarations -fno-exceptions)
+target_compile_options(llama-android PRIVATE -O3 -Wno-deprecated-declarations -fno-exceptions)
+
