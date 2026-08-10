@@ -168,8 +168,8 @@ dependencies {
     // OkHttp for translation API + model downloads
     implementation("com.squareup.okhttp3:okhttp:5.3.2")
 
-    // Apache Commons Compress for tar.bz2 extraction (punctuation model)
-    implementation("org.apache.commons:commons-compress:1.28.0")
+    // Google ML Kit Speech Recognition
+    implementation("com.google.mlkit:genai-speech-recognition:1.0.0-alpha1")
 
     // Bundled, on-device OCR models for the screen-capture translator.
     implementation("com.google.mlkit:text-recognition:16.0.1")

@@ -22,10 +22,12 @@ import javax.inject.Singleton
 
 import android.media.AudioManager
 
+import android.os.Build
+
 /** Adapter for Android's on-device/installed speech recognition service. */
 @Singleton
 class AndroidSpeechRecognizer @Inject constructor(
-    @ApplicationContext private val context: Context,
+    @param:ApplicationContext private val context: Context,
 ) : SpeechRecognizer {
     companion object {
         private const val TAG = "AndroidSpeechRecognizer"
@@ -56,14 +58,44 @@ class AndroidSpeechRecognizer @Inject constructor(
         withContext(Dispatchers.Main.immediate) {
             recognizer?.destroy()
             recognizer = null
-            if (!PlatformSpeechRecognizer.isRecognitionAvailable(context)) {
-                throw IllegalStateException("No Android speech recognition service is available")
+
+            val isOnDeviceAvailable = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                PlatformSpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+            } else {
+                false
             }
-            recognizer = PlatformSpeechRecognizer.createSpeechRecognizer(context).also {
-                it.setRecognitionListener(listener)
+            Log.i(TAG, "On-device offline ASR available: $isOnDeviceAvailable")
+
+            recognizer = when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && isOnDeviceAvailable -> {
+                    Log.i(TAG, "Initializing on-device offline SpeechRecognizer")
+                    PlatformSpeechRecognizer.createOnDeviceSpeechRecognizer(context).also {
+                        it.setRecognitionListener(listener)
+                    }
+                }
+                PlatformSpeechRecognizer.isRecognitionAvailable(context) -> {
+                    Log.i(TAG, "Initializing standard SpeechRecognizer with offline preference")
+                    PlatformSpeechRecognizer.createSpeechRecognizer(context).also {
+                        it.setRecognitionListener(listener)
+                    }
+                }
+                else -> {
+                    throw IllegalStateException("No Android speech recognition service is available")
+                }
             }
             _currentLanguage.value = language
             _isReady.value = true
+        }
+    }
+
+    private fun createRecognitionIntent(): Intent {
+        return Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag(_currentLanguage.value))
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            putExtra("android.speech.extra.PREFER_OFFLINE", true)
         }
     }
 
@@ -78,14 +110,7 @@ class AndroidSpeechRecognizer @Inject constructor(
             // The initial start recognition allows the system confirmation beep
             restoreBeepVolume()
             try {
-                speechRecognizer.startListening(
-                    Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag(_currentLanguage.value))
-                        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                        putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                    },
-                )
+                speechRecognizer.startListening(createRecognitionIntent())
             } catch (error: Throwable) {
                 Log.e(TAG, "Could not start Android speech recognition", error)
                 _partialText.value = ""
@@ -153,14 +178,7 @@ class AndroidSpeechRecognizer @Inject constructor(
             if (!listening) return@postDelayed
             // Mute before background restart so periodic earcons are suppressed
             muteBeepForRestart()
-            recognizer?.startListening(
-                Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag(_currentLanguage.value))
-                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                },
-            )
+            recognizer?.startListening(createRecognitionIntent())
             // Safety timeout to guarantee unmuting even if onReadyForSpeech is delayed
             mainHandler.postDelayed({ restoreBeepVolume() }, 1200L)
         }, delayMs)

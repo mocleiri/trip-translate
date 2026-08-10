@@ -18,4 +18,5 @@ data class TranslationHistoryEntry(
     val sourceLanguage: String,
     val targetLanguage: String,
     val createdAtEpochMs: Long,
+    val deleted: Boolean = false,
 )

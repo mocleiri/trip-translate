@@ -1,6 +1,6 @@
 package com.example.instantvoicetranslate.di
 
-import com.example.instantvoicetranslate.asr.AndroidSpeechRecognizer
+import com.example.instantvoicetranslate.asr.MlKitSpeechRecognizer
 import com.example.instantvoicetranslate.asr.SpeechRecognizer
 import com.example.instantvoicetranslate.translation.TextTranslator
 import com.example.instantvoicetranslate.translation.LlamaCppTranslator
@@ -16,7 +16,7 @@ abstract class AppModule {
 
     @Binds
     @Singleton
-    abstract fun bindSpeechRecognizer(impl: AndroidSpeechRecognizer): SpeechRecognizer
+    abstract fun bindSpeechRecognizer(impl: MlKitSpeechRecognizer): SpeechRecognizer
 
     @Binds
     @Singleton

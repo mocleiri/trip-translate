@@ -17,7 +17,7 @@ import javax.inject.Singleton
  */
 @Singleton
 class LlamaCppEngine @Inject constructor(
-    @ApplicationContext private val context: Context
+    @param:ApplicationContext private val context: Context
 ) {
     companion object {
         private const val TAG = "LlamaCppEngine"
@@ -38,7 +38,7 @@ class LlamaCppEngine @Inject constructor(
      * leaving cores free for ASR, TTS, and UI. Prompt evaluation uses 6 performance
      * threads for compute-intensive batch processing.
      */
-    fun load(modelFile: File, contextSize: Int = 2048, threads: Int = 4, promptThreads: Int = 6) {
+    fun load(modelFile: File, contextSize: Int = 512, threads: Int = 4, promptThreads: Int = 6) {
         engineLock.withLock {
             require(modelFile.isFile) { "GGUF model does not exist: ${modelFile.absolutePath}" }
             loadNativeLibrary()

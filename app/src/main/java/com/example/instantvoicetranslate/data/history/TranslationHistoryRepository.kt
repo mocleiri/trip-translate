@@ -27,4 +27,6 @@ class TranslationHistoryRepository @Inject constructor(
     }
 
     suspend fun clear() = withContext(Dispatchers.IO) { dao.clear() }
+
+    suspend fun markDeleted(id: Long) = withContext(Dispatchers.IO) { dao.markDeleted(id) }
 }

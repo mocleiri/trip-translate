@@ -35,9 +35,10 @@ static bool is_eog_token(const llama_vocab * vocab, llama_token token, const cha
     if (token == llama_vocab_eos(vocab) || token == llama_vocab_eot(vocab)) return true;
     if (piece != nullptr && piece_len > 0) {
         std::string_view sv(piece, piece_len);
-        if (sv.find("<｜") != std::string_view::npos ||
-            sv.find("<\uff5c") != std::string_view::npos ||
-            sv.find("<|") != std::string_view::npos) {
+        if (sv.find("<|") != std::string_view::npos ||
+            sv.find(u8"<｜") != std::string_view::npos ||
+            sv.find(u8"<\uff5c") != std::string_view::npos ||
+            sv.find("\xef\xbd\x9c") != std::string_view::npos) {
             return true;
         }
     }
@@ -397,8 +398,14 @@ Java_com_example_instantvoicetranslate_translation_LlamaCppEngine_nativeGenerate
             output.append(piece, piece_len);
             if (callback && on_token_mid) {
                 jstring jpiece = env->NewStringUTF(std::string(piece, piece_len).c_str());
-                env->CallVoidMethod(callback, on_token_mid, jpiece);
-                env->DeleteLocalRef(jpiece);
+                if (jpiece) {
+                    env->CallVoidMethod(callback, on_token_mid, jpiece);
+                    env->DeleteLocalRef(jpiece);
+                    if (env->ExceptionCheck()) {
+                        LOGE("Exception thrown during onToken callback, aborting generation");
+                        break;
+                    }
+                }
             }
         }
         llama_sampler_accept(sampler, token);
@@ -412,11 +419,13 @@ Java_com_example_instantvoicetranslate_translation_LlamaCppEngine_nativeGenerate
         if (llama_decode(engine->context, next_batch) != 0) {
             llama_batch_free(next_batch);
             llama_sampler_free(sampler);
+            if (callback_class) env->DeleteLocalRef(callback_class);
             return native_error(env, "llama failed while generating a response");
         }
     }
     llama_batch_free(next_batch);
     llama_sampler_free(sampler);
+    if (callback_class) env->DeleteLocalRef(callback_class);
     const auto generation_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - generation_started_at).count();
     const auto duration_ms = std::chrono::duration_cast<std::chrono::milliseconds>(

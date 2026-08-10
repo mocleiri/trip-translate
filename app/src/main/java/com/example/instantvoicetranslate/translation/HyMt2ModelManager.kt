@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -27,7 +28,12 @@ class HyMt2ModelManager @Inject constructor(
     }
 
     val modelFile: File = File(File(context.filesDir, "models/llama"), FILE_NAME)
-    private val client = OkHttpClient.Builder().build()
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(90, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
     private val _status = MutableStateFlow<DownloadStatus>(DownloadStatus.NotDownloaded)
     val status: StateFlow<DownloadStatus> = _status.asStateFlow()
 
@@ -69,9 +75,10 @@ class HyMt2ModelManager @Inject constructor(
                 val append = resumeFrom > 0L && response.code == 206
                 val startingBytes = if (append) resumeFrom else 0L
                 if (!append && tempFile.exists()) tempFile.delete()
-                val total = response.body?.contentLength()?.let { it + startingBytes } ?: -1L
+                val body = response.body
+                val total = body.contentLength().let { if (it > 0) it + startingBytes else -1L }
                 FileOutputStream(tempFile, append).use { output ->
-                    response.body?.byteStream()?.use { input ->
+                    body.byteStream().use { input ->
                         val buffer = ByteArray(1024 * 1024)
                         var downloaded = startingBytes
                         var count: Int
@@ -80,7 +87,7 @@ class HyMt2ModelManager @Inject constructor(
                             downloaded += count
                             _status.value = DownloadStatus.Downloading(downloaded, total)
                         }
-                    } ?: error("Model download returned an empty body")
+                    }
                 }
             }
             check(validateFile(tempFile).isEmpty()) { "Downloaded file is not a valid Hy-MT2 GGUF" }

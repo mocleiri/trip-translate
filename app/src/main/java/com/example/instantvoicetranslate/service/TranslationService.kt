@@ -16,7 +16,6 @@ import com.example.instantvoicetranslate.R
 import com.example.instantvoicetranslate.InstantVoiceTranslateApp
 import com.example.instantvoicetranslate.asr.SpeechRecognizer
 import com.example.instantvoicetranslate.audio.AudioCaptureManager
-import com.example.instantvoicetranslate.data.ModelDownloader
 import com.example.instantvoicetranslate.data.SettingsRepository
 import com.example.instantvoicetranslate.data.TranslationUiState
 import com.example.instantvoicetranslate.data.history.TranslationHistoryRepository
@@ -56,7 +55,6 @@ class TranslationService : Service() {
     @Inject lateinit var ttsEngine: TtsEngine
     @Inject lateinit var uiState: TranslationUiState
     @Inject lateinit var settingsRepository: SettingsRepository
-    @Inject lateinit var modelDownloader: ModelDownloader
     @Inject lateinit var translationHistoryRepository: TranslationHistoryRepository
 
     private val serviceScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
@@ -157,28 +155,8 @@ class TranslationService : Service() {
                     )
                 }
 
-                // Hy-MT2 is loaded automatically by the active translator.
+                // Active translator (LlamaCppTranslator with Hy-MT2)
                 val activeTranslator: TextTranslator = translator
-                /*
-                    try {
-                        if (!nllbTranslator.isInitialized) {
-                            nllbTranslator.initialize()
-                        }
-                        nllbTranslator
-                    } catch (e: Throwable) {
-                        // UnsatisfiedLinkError is an Error, not Exception.
-                        // Do NOT fall back to online translator — user explicitly
-                        // chose offline mode, so failing with a clear error is
-                        // better than silently using an online service.
-                        Log.e(TAG, "NLLB init failed, cannot proceed in offline mode", e)
-                        uiState.setError("Offline translation unavailable: ${e.message}")
-                        stopPipeline()
-                        return@launch
-                    }
-                } else {
-                    translator
-                }
-                */
 
                 // Initialize TTS
                 val ttsLocale = Locale.forLanguageTag(settings.targetLanguage)

@@ -364,13 +364,6 @@ class MainViewModel @Inject constructor(
             }
             ttsEngine.speak(entry.translatedText)
         }
-        ttsEngine.setSpeechRate(current.ttsSpeed)
-        ttsEngine.setPitch(current.ttsPitch)
-        ttsEngine.setVolume(current.ttsVolume)
-        if (entry.targetLanguage.equals(current.targetLanguage, ignoreCase = true)) {
-            ttsEngine.setVoiceByName(current.ttsVoice)
-        }
-        ttsEngine.speak(entry.translatedText)
     }
 
     fun updateAudioSource(source: AudioCaptureManager.Source) {
