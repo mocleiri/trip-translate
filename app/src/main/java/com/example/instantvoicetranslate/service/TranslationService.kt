@@ -212,6 +212,12 @@ class TranslationService : Service() {
                         val contextSegment = lastTranslatedSegment
                         val startedAt = SystemClock.elapsedRealtime()
 
+                        val ttsEmitter = if (currentSettings.autoSpeak) {
+                            com.example.instantvoicetranslate.tts.StreamingTtsEmitter { chunk ->
+                                ttsEngine.speak(chunk)
+                            }
+                        } else null
+
                         val result = activeTranslator.translate(
                             text = segment,
                             from = srcLang,
@@ -219,6 +225,7 @@ class TranslationService : Service() {
                             previousTranslation = contextSegment,
                             onToken = { streamedText ->
                                 uiState.updateSegmentTranslation(segment, streamedText)
+                                ttsEmitter?.onStreamedText(streamedText)
                             }
                         )
                         result.onSuccess { translated ->
@@ -227,9 +234,7 @@ class TranslationService : Service() {
                             uiState.updateTranslated(translated)
                             uiState.completeSegment(segment, translated)
                             translationHistoryRepository.save(segment, translated, srcLang, tgtLang)
-                            if (currentSettings.autoSpeak) {
-                                ttsEngine.speak(translated)
-                            }
+                            ttsEmitter?.onComplete(translated)
                         }.onFailure { error ->
                             Log.e(TAG, "Translation failed durationMs=${SystemClock.elapsedRealtime() - startedAt}", error)
                             uiState.setError("Translation failed: ${error.message}")
