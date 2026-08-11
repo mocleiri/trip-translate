@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
@@ -65,8 +66,12 @@ class MainViewModel @Inject constructor(
     data class ImageOcrReview(
         val bitmap: Bitmap,
         val candidates: List<ImageOcrCandidate>,
-        val chineseOnly: Boolean = false,
-    )
+        val languageFilterOnly: Boolean = false,
+        val sourceLanguage: String = "zh",
+        val targetLanguage: String = "en",
+    ) {
+        val chineseOnly: Boolean get() = languageFilterOnly
+    }
 
     companion object {
         private const val TAG = "MainViewModel"
@@ -128,6 +133,21 @@ class MainViewModel @Inject constructor(
 
     init {
         preloadPipelineComponents()
+        observeSettingsForImageOcr()
+    }
+
+    private fun observeSettingsForImageOcr() {
+        viewModelScope.launch {
+            settingsRepository.settings
+                .map { it.sourceLanguage to it.targetLanguage }
+                .distinctUntilChanged()
+                .collect { (srcLang, tgtLang) ->
+                    val review = _imageOcrReview.value
+                    if (review != null && (review.sourceLanguage != srcLang || review.targetLanguage != tgtLang)) {
+                        reprocessCurrentImage(srcLang, tgtLang)
+                    }
+                }
+        }
     }
 
     /**
@@ -174,16 +194,12 @@ class MainViewModel @Inject constructor(
 
     fun downloadModel() {
         viewModelScope.launch {
-            val lang = settings.value.sourceLanguage
             hyMt2ModelManager.downloadIfNeeded()
         }
     }
 
     fun loadTranslationModel() {
         if (_isTranslationModelLoading.value) return
-        // The translator can lazily load the engine before this UI button is
-        // used. Reflect the actual engine state instead of trying a second
-        // load and incorrectly showing a model-load failure.
         if (llamaCppEngine.isLoaded) {
             _isTranslationModelLoaded.value = true
             return
@@ -219,12 +235,6 @@ class MainViewModel @Inject constructor(
         application.startForegroundService(intent)
     }
 
-    /**
-     * Start translation with system audio capture.
-     * The MediaProjection consent result (resultCode + data) is forwarded
-     * to the foreground service, which creates the MediaProjection after
-     * calling startForeground(). This is required on Android 14+ (API 34).
-     */
     fun startTranslationWithProjection(resultCode: Int, data: Intent) {
         translationUiState.setStarting(true)
         launchStartingTimeout()
@@ -250,8 +260,10 @@ class MainViewModel @Inject constructor(
                 val currentSettings = settingsRepository.settings.first()
                 val loadedBitmap = withContext(Dispatchers.IO) { decodeImage(uri) }
                 bitmap = loadedBitmap
+                val srcLang = currentSettings.sourceLanguage
+                val tgtLang = currentSettings.targetLanguage
                 val candidates = withContext(Dispatchers.Default) {
-                    ocrTextRecognizer.recognize(loadedBitmap, currentSettings.sourceLanguage)
+                    ocrTextRecognizer.recognize(loadedBitmap, srcLang)
                         .mapIndexedNotNull { index, block ->
                             val bounds = block.bounds ?: return@mapIndexedNotNull null
                             val text = block.text.trim()
@@ -260,7 +272,7 @@ class MainViewModel @Inject constructor(
                                 id = index,
                                 text = text,
                                 bounds = bounds,
-                                selected = !currentSettings.sourceLanguage.startsWith("zh", true) || text.containsChinese(),
+                                selected = isTextInLanguage(text, srcLang),
                             )
                         }
                 }
@@ -269,13 +281,58 @@ class MainViewModel @Inject constructor(
                     return@launch
                 }
                 bitmap = null // The review owns this bitmap until it is dismissed or replaced.
-                _imageOcrReview.value = ImageOcrReview(loadedBitmap, candidates)
+                _imageOcrReview.value = ImageOcrReview(
+                    bitmap = loadedBitmap,
+                    candidates = candidates,
+                    languageFilterOnly = false,
+                    sourceLanguage = srcLang,
+                    targetLanguage = tgtLang,
+                )
             } catch (error: Exception) {
                 Log.e(TAG, "Image OCR failed", error)
                 translationUiState.setError("Image OCR failed: ${error.message}")
             } finally {
                 bitmap?.recycle()
                 translationUiState.setProcessingImage(false)
+            }
+        }
+    }
+
+    /** Re-evaluates OCR candidates on the currently reviewed image when source language changes. */
+    fun reprocessCurrentImage(sourceLanguage: String? = null, targetLanguage: String? = null) {
+        val review = _imageOcrReview.value ?: return
+        val bitmap = review.bitmap
+        if (bitmap.isRecycled) return
+
+        viewModelScope.launch {
+            try {
+                val currentSettings = settingsRepository.settings.first()
+                val srcLang = sourceLanguage ?: currentSettings.sourceLanguage
+                val tgtLang = targetLanguage ?: if (srcLang == currentSettings.sourceLanguage) currentSettings.targetLanguage else currentSettings.sourceLanguage
+
+                val candidates = withContext(Dispatchers.Default) {
+                    ocrTextRecognizer.recognize(bitmap, srcLang)
+                        .mapIndexedNotNull { index, block ->
+                            val bounds = block.bounds ?: return@mapIndexedNotNull null
+                            val text = block.text.trim()
+                            if (text.isBlank()) return@mapIndexedNotNull null
+                            ImageOcrCandidate(
+                                id = index,
+                                text = text,
+                                bounds = bounds,
+                                selected = isTextInLanguage(text, srcLang),
+                            )
+                        }
+                }
+                _imageOcrReview.value = ImageOcrReview(
+                    bitmap = bitmap,
+                    candidates = candidates,
+                    languageFilterOnly = review.languageFilterOnly,
+                    sourceLanguage = srcLang,
+                    targetLanguage = tgtLang,
+                )
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to reprocess image OCR for language $sourceLanguage", e)
             }
         }
     }
@@ -292,20 +349,27 @@ class MainViewModel @Inject constructor(
     fun setAllImageCandidates(selected: Boolean) {
         _imageOcrReview.value = _imageOcrReview.value?.let { review ->
             review.copy(candidates = review.candidates.map { candidate ->
-                if (selected && review.chineseOnly) candidate.copy(selected = candidate.text.containsChinese())
-                else candidate.copy(selected = selected)
+                if (selected && review.languageFilterOnly) {
+                    candidate.copy(selected = isTextInLanguage(candidate.text, review.sourceLanguage))
+                } else {
+                    candidate.copy(selected = selected)
+                }
             })
         }
     }
 
     fun toggleChineseOnly() {
+        toggleLanguageFilterOnly()
+    }
+
+    fun toggleLanguageFilterOnly() {
         _imageOcrReview.value = _imageOcrReview.value?.let { review ->
-            val newChineseOnly = !review.chineseOnly
+            val newFilterOnly = !review.languageFilterOnly
             review.copy(
-                chineseOnly = newChineseOnly,
+                languageFilterOnly = newFilterOnly,
                 candidates = review.candidates.map { candidate ->
-                    if (newChineseOnly) {
-                        candidate.copy(selected = candidate.selected && candidate.text.containsChinese())
+                    if (newFilterOnly) {
+                        candidate.copy(selected = candidate.selected && isTextInLanguage(candidate.text, review.sourceLanguage))
                     } else {
                         candidate
                     }
@@ -320,7 +384,7 @@ class MainViewModel @Inject constructor(
                 candidates = review.candidates.map { candidate ->
                     val intersects = Rect.intersects(candidate.bounds, roiBounds)
                     if (intersects) {
-                        if (review.chineseOnly) candidate.copy(selected = candidate.text.containsChinese())
+                        if (review.languageFilterOnly) candidate.copy(selected = isTextInLanguage(candidate.text, review.sourceLanguage))
                         else candidate.copy(selected = true)
                     } else {
                         candidate.copy(selected = false)
@@ -333,8 +397,14 @@ class MainViewModel @Inject constructor(
     fun translateSelectedImageText() {
         val review = _imageOcrReview.value ?: return
         val selectedRaw = review.candidates.filter { it.selected }.map { it.text }
-        val selected = if (review.chineseOnly) {
-            selectedRaw.map { it.extractChineseCharacters() }.filter { it.isNotBlank() }
+        val srcLang = review.sourceLanguage
+        val tgtLang = review.targetLanguage
+        val selected = if (review.languageFilterOnly) {
+            if (srcLang.startsWith("zh", ignoreCase = true)) {
+                selectedRaw.map { it.extractChineseCharacters() }.filter { it.isNotBlank() }
+            } else {
+                selectedRaw.filter { isTextInLanguage(it, srcLang) }
+            }
         } else {
             selectedRaw
         }
@@ -343,20 +413,19 @@ class MainViewModel @Inject constructor(
             return
         }
 
-        // Dismiss photo review panel immediately so user returns to the main Chinese -> English view
+        // Dismiss photo review panel immediately so user returns to the stream view
         dismissImageReview()
 
         translationUiState.setProcessingImage(true)
         imageTranslationJob = viewModelScope.launch {
             try {
-                val currentSettings = settingsRepository.settings.first()
                 var previousTranslation: String? = null
                 for (line in selected) {
                     translationUiState.updateOriginal(line)
                     translator.translate(
                         text = line,
-                        from = currentSettings.sourceLanguage,
-                        to = currentSettings.targetLanguage,
+                        from = srcLang,
+                        to = tgtLang,
                         previousTranslation = previousTranslation,
                         onToken = { partial -> translationUiState.updateSegmentTranslation(line, partial) },
                     ).onSuccess { translated ->
@@ -364,8 +433,9 @@ class MainViewModel @Inject constructor(
                         translationUiState.updateTranslated(translated)
                         translationUiState.completeSegment(line, translated)
                         translationHistoryRepository.save(
-                            line, translated, currentSettings.sourceLanguage, currentSettings.targetLanguage,
+                            line, translated, srcLang, tgtLang,
                         )
+                        val currentSettings = settingsRepository.settings.first()
                         if (currentSettings.autoSpeak) ttsEngine.speak(translated)
                     }.onFailure { error ->
                         Log.e(TAG, "Image translation failed", error)
@@ -400,6 +470,14 @@ class MainViewModel @Inject constructor(
                 decoder.setTargetSize((info.size.width * scale).toInt(), (info.size.height * scale).toInt())
             }
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        }
+    }
+
+    private fun isTextInLanguage(text: String, language: String): Boolean {
+        return if (language.startsWith("zh", ignoreCase = true)) {
+            text.containsChinese()
+        } else {
+            text.any { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' } && !text.containsChinese()
         }
     }
 
@@ -509,8 +587,11 @@ class MainViewModel @Inject constructor(
     fun toggleLanguageDirection() {
         viewModelScope.launch {
             val current = settings.value
-            settingsRepository.updateSourceLanguage(current.targetLanguage)
-            settingsRepository.updateTargetLanguage(current.sourceLanguage)
+            val newSource = current.targetLanguage
+            val newTarget = current.sourceLanguage
+            settingsRepository.updateSourceLanguage(newSource)
+            settingsRepository.updateTargetLanguage(newTarget)
+            reprocessCurrentImage(newSource, newTarget)
         }
     }
 
@@ -518,6 +599,44 @@ class MainViewModel @Inject constructor(
         viewModelScope.launch {
             settingsRepository.updateSourceLanguage(source)
             settingsRepository.updateTargetLanguage(target)
+            reprocessCurrentImage(source, target)
+        }
+    }
+
+    /** Speaks an arbitrary text string using TTS configured for the specified language. */
+    fun speakText(text: String, languageTag: String) {
+        if (text.isBlank()) return
+        ttsEngine.stop()
+        historyPlaybackJob?.cancel()
+        _playingHistoryEntryId.value = null
+
+        val current = settings.value
+        val targetLocale = Locale.forLanguageTag(languageTag)
+        ttsEngine.initialize(targetLocale) {
+            ttsEngine.setSpeechRate(current.ttsSpeed)
+            ttsEngine.setPitch(current.ttsPitch)
+            ttsEngine.setVolume(current.ttsVolume)
+            if (languageTag.equals(current.targetLanguage, ignoreCase = true)) {
+                ttsEngine.setVoiceByName(current.ttsVoice)
+            }
+            ttsEngine.speak(text)
+        }
+    }
+
+    /**
+     * Starts translation in the specified direction for Face-to-Face conversation mode.
+     */
+    fun startFaceToFaceTranslation(fromLanguage: String, toLanguage: String) {
+        viewModelScope.launch {
+            if (translationUiState.isRunning.value) {
+                stopTranslation()
+                delay(100)
+            }
+            if (settings.value.sourceLanguage != fromLanguage || settings.value.targetLanguage != toLanguage) {
+                settingsRepository.updateSourceLanguage(fromLanguage)
+                settingsRepository.updateTargetLanguage(toLanguage)
+            }
+            startTranslation()
         }
     }
 

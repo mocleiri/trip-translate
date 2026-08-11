@@ -36,6 +36,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.CameraAlt
@@ -84,6 +85,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -136,6 +138,7 @@ fun MainScreen(
     val isProcessingImage by viewModel.isProcessingImage.collectAsStateWithLifecycle()
     val imageOcrReview by viewModel.imageOcrReview.collectAsStateWithLifecycle()
     val segments by viewModel.segments.collectAsStateWithLifecycle()
+    val partialText by viewModel.partialText.collectAsStateWithLifecycle()
     val translationHistory by viewModel.translationHistory.collectAsStateWithLifecycle()
     val historySearchQuery by viewModel.historySearchQuery.collectAsStateWithLifecycle()
     val playingHistoryEntryId by viewModel.playingHistoryEntryId.collectAsStateWithLifecycle()
@@ -144,6 +147,9 @@ fun MainScreen(
     val isTranslationModelLoading by viewModel.isTranslationModelLoading.collectAsStateWithLifecycle()
     val isTranslationModelLoaded by viewModel.isTranslationModelLoaded.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+
+    var faceToFaceTopLang by rememberSaveable { mutableStateOf<String?>(null) }
+    var faceToFaceBottomLang by rememberSaveable { mutableStateOf<String?>(null) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
@@ -440,30 +446,50 @@ fun MainScreen(
                     }
 
                     MainViewMode.FACE_TO_FACE -> {
+                        val currentLangs = setOf(settings.sourceLanguage, settings.targetLanguage)
+                        val effectiveBottomLang = if (faceToFaceBottomLang != null && faceToFaceBottomLang in currentLangs && faceToFaceBottomLang != faceToFaceTopLang) {
+                            faceToFaceBottomLang!!
+                        } else {
+                            settings.sourceLanguage
+                        }
+                        val effectiveTopLang = if (faceToFaceTopLang != null && faceToFaceTopLang in currentLangs && faceToFaceTopLang != effectiveBottomLang) {
+                            faceToFaceTopLang!!
+                        } else {
+                            settings.targetLanguage
+                        }
+
                         FaceToFaceModeContent(
-                            sourceLang = settings.sourceLanguage,
-                            targetLang = settings.targetLanguage,
+                            topLang = effectiveTopLang,
+                            bottomLang = effectiveBottomLang,
+                            activeSourceLang = settings.sourceLanguage,
                             history = translationHistory,
                             pendingSegments = segments.filter { !it.isComplete },
+                            partialText = partialText,
                             isRunning = isRunning,
                             isStarting = isStarting,
-                            onSpeak = viewModel::speakHistory,
-                            onStartSpeakSource = {
-                                if (!isRunning && !isStarting) {
-                                    viewModel.startTranslation()
-                                } else if (isRunning) {
+                            onSpeakTop = { text -> viewModel.speakText(text, effectiveTopLang) },
+                            onSpeakBottom = { text -> viewModel.speakText(text, effectiveBottomLang) },
+                            onStartSpeakTop = {
+                                if (isRunning && settings.sourceLanguage.equals(effectiveTopLang, ignoreCase = true)) {
                                     viewModel.stopTranslation()
+                                } else if (!isStarting) {
+                                    viewModel.startFaceToFaceTranslation(fromLanguage = effectiveTopLang, toLanguage = effectiveBottomLang)
                                 }
                             },
-                            onStartSpeakTarget = {
-                                if (!isRunning && !isStarting) {
-                                    viewModel.toggleLanguageDirection()
-                                    viewModel.startTranslation()
-                                } else if (isRunning) {
+                            onStartSpeakBottom = {
+                                if (isRunning && settings.sourceLanguage.equals(effectiveBottomLang, ignoreCase = true)) {
                                     viewModel.stopTranslation()
+                                } else if (!isStarting) {
+                                    viewModel.startFaceToFaceTranslation(fromLanguage = effectiveBottomLang, toLanguage = effectiveTopLang)
                                 }
                             },
-                            onSwapDirection = viewModel::toggleLanguageDirection,
+                            onSwapDirection = {
+                                val newBottom = effectiveTopLang
+                                val newTop = effectiveBottomLang
+                                faceToFaceBottomLang = newBottom
+                                faceToFaceTopLang = newTop
+                                viewModel.setLanguageDirection(source = newBottom, target = newTop)
+                            },
                         )
                     }
 
@@ -484,6 +510,7 @@ fun MainScreen(
                             },
                             onDismiss = viewModel::dismissImageReview,
                             onStop = viewModel::stopImageTranslation,
+                            onSwapDirection = viewModel::toggleLanguageDirection,
                         )
                     }
                 }
@@ -649,24 +676,72 @@ private fun StreamModeContent(
 /** Mode 2: Face-to-Face Travel Split Conversation Mode. */
 @Composable
 private fun FaceToFaceModeContent(
-    sourceLang: String,
-    targetLang: String,
+    topLang: String,
+    bottomLang: String,
+    activeSourceLang: String,
     history: List<TranslationHistoryEntry>,
     pendingSegments: List<TranslationUiState.Segment>,
+    partialText: String,
     isRunning: Boolean,
     isStarting: Boolean,
-    onSpeak: (TranslationHistoryEntry) -> Unit,
-    onStartSpeakSource: () -> Unit,
-    onStartSpeakTarget: () -> Unit,
+    onSpeakTop: (String) -> Unit,
+    onSpeakBottom: (String) -> Unit,
+    onStartSpeakTop: () -> Unit,
+    onStartSpeakBottom: () -> Unit,
     onSwapDirection: () -> Unit,
 ) {
-    val latestEntry = history.lastOrNull()
     val latestPending = pendingSegments.lastOrNull()
+    val hasActiveSpeech = isRunning && (partialText.isNotBlank() || latestPending != null)
+
+    val (topLiveText, bottomLiveText) = when {
+        hasActiveSpeech && activeSourceLang.equals(topLang, ignoreCase = true) -> {
+            val top = if (partialText.isNotBlank()) partialText else latestPending?.source
+            val bottom = latestPending?.translation
+            Pair(top, bottom)
+        }
+        hasActiveSpeech && activeSourceLang.equals(bottomLang, ignoreCase = true) -> {
+            val bottom = if (partialText.isNotBlank()) partialText else latestPending?.source
+            val top = latestPending?.translation
+            Pair(top, bottom)
+        }
+        else -> Pair(null, null)
+    }
+
+    val latestEntry = history.lastOrNull()
+
+    val topHistoryText = latestEntry?.let { entry ->
+        when {
+            entry.sourceLanguage.equals(topLang, ignoreCase = true) -> entry.sourceText
+            entry.targetLanguage.equals(topLang, ignoreCase = true) -> entry.translatedText
+            else -> null
+        }
+    }
+
+    val bottomHistoryText = latestEntry?.let { entry ->
+        when {
+            entry.sourceLanguage.equals(bottomLang, ignoreCase = true) -> entry.sourceText
+            entry.targetLanguage.equals(bottomLang, ignoreCase = true) -> entry.translatedText
+            else -> null
+        }
+    }
+
+    val topDisplayText = when {
+        topLiveText != null -> topLiveText
+        hasActiveSpeech && activeSourceLang.equals(bottomLang, ignoreCase = true) -> LanguageUtils.translatingLabel(topLang)
+        else -> topHistoryText ?: LanguageUtils.promptLabel(topLang)
+    }
+
+    val bottomDisplayText = when {
+        bottomLiveText != null -> bottomLiveText
+        hasActiveSpeech && activeSourceLang.equals(topLang, ignoreCase = true) -> LanguageUtils.translatingLabel(bottomLang)
+        else -> bottomHistoryText ?: LanguageUtils.promptLabel(bottomLang)
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         // TOP CARD: Rotated 180° for the person sitting across from you
         Card(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+            shape = RoundedCornerShape(16.dp),
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
@@ -678,38 +753,75 @@ private fun FaceToFaceModeContent(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
+                // Header Row (Top of rotated card)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        LanguageUtils.displayName(targetLang).uppercase(),
+                        LanguageUtils.displayName(topLang).uppercase(),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.7f),
                     )
-                    latestEntry?.let { entry ->
-                        IconButton(onClick = { onSpeak(entry) }, modifier = Modifier.size(32.dp)) {
-                            Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = "Play voice")
+                    val canSpeakTop = topDisplayText.isNotBlank() &&
+                            topDisplayText != LanguageUtils.promptLabel(topLang) &&
+                            topDisplayText != LanguageUtils.translatingLabel(topLang) &&
+                            topDisplayText != "Speak to begin…" &&
+                            topDisplayText != "Translating…"
+                    if (canSpeakTop) {
+                        IconButton(
+                            onClick = { onSpeakTop(topDisplayText) },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.VolumeUp,
+                                contentDescription = "Play voice",
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
                         }
                     }
                 }
 
+                // Spoken/Translated text
                 Text(
-                    text = latestPending?.translation ?: latestEntry?.translatedText ?: "Speak to begin…",
+                    text = topDisplayText,
                     style = MaterialTheme.typography.headlineMedium.copy(fontSize = 24.sp),
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                     textAlign = TextAlign.Start,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .padding(vertical = 8.dp),
                 )
 
-                Text(
-                    text = "Facing other person",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.5f),
-                )
+                // Upside-down action button at the bottom of the top card
+                val isTopSpeaking = isRunning && activeSourceLang.equals(topLang, ignoreCase = true)
+                Button(
+                    onClick = onStartSpeakTop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isTopSpeaking) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary
+                    )
+                ) {
+                    Icon(
+                        if (isTopSpeaking) Icons.Default.Stop else Icons.Default.Mic,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        if (isTopSpeaking) LanguageUtils.stopLabel(topLang) else LanguageUtils.speakLabel(topLang),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
             }
         }
 
@@ -732,9 +844,10 @@ private fun FaceToFaceModeContent(
             HorizontalDivider(modifier = Modifier.weight(1f))
         }
 
-        // BOTTOM CARD: Your perspective
+        // BOTTOM CARD: Your perspective (0° rotation)
         Card(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+            shape = RoundedCornerShape(16.dp),
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
@@ -745,68 +858,76 @@ private fun FaceToFaceModeContent(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(
-                    LanguageUtils.displayName(sourceLang).uppercase(),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                )
+                // Header Row (Top of bottom card)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        LanguageUtils.displayName(bottomLang).uppercase(),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    )
+                    val canSpeakBottom = bottomDisplayText.isNotBlank() &&
+                            bottomDisplayText != LanguageUtils.promptLabel(bottomLang) &&
+                            bottomDisplayText != LanguageUtils.translatingLabel(bottomLang) &&
+                            bottomDisplayText != "Press below to speak…" &&
+                            bottomDisplayText != "Speak to begin…" &&
+                            bottomDisplayText != "Translating…"
+                    if (canSpeakBottom) {
+                        IconButton(
+                            onClick = { onSpeakBottom(bottomDisplayText) },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.VolumeUp,
+                                contentDescription = "Play voice",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
 
+                // Spoken/Translated text
                 Text(
-                    text = latestPending?.source ?: latestEntry?.sourceText ?: "Press below to speak…",
-                    style = MaterialTheme.typography.headlineSmall.copy(fontSize = 20.sp),
+                    text = bottomDisplayText,
+                    style = MaterialTheme.typography.headlineMedium.copy(fontSize = 24.sp),
+                    fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Start,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .padding(vertical = 8.dp),
                 )
 
-                Text(
-                    text = "Your language",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // Dual Mic Action Buttons
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Button(
-                onClick = onStartSpeakSource,
-                modifier = Modifier.weight(1f).height(48.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isRunning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-                )
-            ) {
-                Icon(if (isRunning) Icons.Default.Stop else Icons.Default.Mic, contentDescription = null)
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    if (isRunning) "Stop" else "Speak ${LanguageUtils.displayName(sourceLang)}",
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.labelMedium,
-                )
-            }
-
-            Button(
-                onClick = onStartSpeakTarget,
-                modifier = Modifier.weight(1f).height(48.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.secondary
-                )
-            ) {
-                Icon(Icons.Default.Mic, contentDescription = null)
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    "Speak ${LanguageUtils.displayName(targetLang)}",
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.labelMedium,
-                )
+                // Action button at the bottom of the bottom card
+                val isBottomSpeaking = isRunning && activeSourceLang.equals(bottomLang, ignoreCase = true)
+                Button(
+                    onClick = onStartSpeakBottom,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isBottomSpeaking) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                    )
+                ) {
+                    Icon(
+                        if (isBottomSpeaking) Icons.Default.Stop else Icons.Default.Mic,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        if (isBottomSpeaking) LanguageUtils.stopLabel(bottomLang) else LanguageUtils.speakLabel(bottomLang),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
             }
         }
 
@@ -829,6 +950,7 @@ private fun CameraModeContent(
     onTranslate: () -> Unit,
     onDismiss: () -> Unit,
     onStop: () -> Unit,
+    onSwapDirection: () -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         if (isProcessingImage) {
@@ -856,6 +978,7 @@ private fun CameraModeContent(
                 onSelectInBounds = onSelectInBounds,
                 onTranslate = onTranslate,
                 onDismiss = onDismiss,
+                onSwapDirection = onSwapDirection,
             )
         } else {
             // No image selected: Clean photo action cards
@@ -946,6 +1069,7 @@ private fun ImageOcrReviewPanel(
     onSelectInBounds: (android.graphics.Rect) -> Unit,
     onTranslate: () -> Unit,
     onDismiss: () -> Unit,
+    onSwapDirection: () -> Unit,
 ) {
     val bitmap = review.bitmap
     var scale by remember(bitmap) { mutableStateOf(1f) }
@@ -977,15 +1101,45 @@ private fun ImageOcrReviewPanel(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
+            val sourceDisplayName = LanguageUtils.displayName(review.sourceLanguage)
+            val targetDisplayName = LanguageUtils.displayName(review.targetLanguage)
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(
-                    if (cropMode) "Pull corner handles over Chinese text" else "Tap text or pull box",
-                    style = MaterialTheme.typography.titleSmall,
-                )
+                // Clickable Language Direction Badge
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                    modifier = Modifier.clickable { onSwapDirection() }
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = sourceDisplayName,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                        Icon(
+                            imageVector = Icons.Default.SwapHoriz,
+                            contentDescription = "Swap language direction",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 4.dp).size(16.dp),
+                        )
+                        Text(
+                            text = targetDisplayName,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                    }
+                }
+
                 Text(
                     "$selectedCount / ${review.candidates.size} selected",
                     style = MaterialTheme.typography.bodySmall,
@@ -995,7 +1149,15 @@ private fun ImageOcrReviewPanel(
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            // Pull Box Mode & Chinese Only Filter
+            Text(
+                if (cropMode) "Pull corner handles over $sourceDisplayName text" else "Tap text or pull box to select $sourceDisplayName",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // Pull Box Mode & Language Filter
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1015,9 +1177,9 @@ private fun ImageOcrReviewPanel(
                 )
 
                 FilterChip(
-                    selected = review.chineseOnly,
+                    selected = review.languageFilterOnly,
                     onClick = onToggleChineseOnly,
-                    label = { Text(if (review.chineseOnly) "Chinese Only ✓" else "Chinese Only") },
+                    label = { Text(if (review.languageFilterOnly) "$sourceDisplayName Only ✓" else "$sourceDisplayName Only") },
                 )
             }
 
