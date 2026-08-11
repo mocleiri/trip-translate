@@ -10,32 +10,48 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -49,52 +65,45 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.instantvoicetranslate.R
 import com.example.instantvoicetranslate.audio.AudioCaptureManager
@@ -103,11 +112,17 @@ import com.example.instantvoicetranslate.data.TranslationUiState
 import com.example.instantvoicetranslate.data.history.TranslationHistoryEntry
 import com.example.instantvoicetranslate.ui.utils.LanguageUtils
 import com.example.instantvoicetranslate.ui.viewmodel.MainViewModel
+import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
-import java.io.File
+
+enum class MainViewMode {
+    STREAM,        // Maximized Conversation Stream & Live Voice
+    FACE_TO_FACE,  // 2-Way Inverted Travel Conversation
+    CAMERA,        // Dedicated Photo OCR & Pull Crop Box
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -120,10 +135,10 @@ fun MainScreen(
     val isPaused by viewModel.isPaused.collectAsStateWithLifecycle()
     val isProcessingImage by viewModel.isProcessingImage.collectAsStateWithLifecycle()
     val imageOcrReview by viewModel.imageOcrReview.collectAsStateWithLifecycle()
-    val partialText by viewModel.partialText.collectAsStateWithLifecycle()
     val segments by viewModel.segments.collectAsStateWithLifecycle()
     val translationHistory by viewModel.translationHistory.collectAsStateWithLifecycle()
     val historySearchQuery by viewModel.historySearchQuery.collectAsStateWithLifecycle()
+    val playingHistoryEntryId by viewModel.playingHistoryEntryId.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
     val modelStatus by viewModel.modelStatus.collectAsStateWithLifecycle()
     val isTranslationModelLoading by viewModel.isTranslationModelLoading.collectAsStateWithLifecycle()
@@ -132,10 +147,9 @@ fun MainScreen(
 
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
+    var currentMode by remember { mutableStateOf(MainViewMode.STREAM) }
+    val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
 
-    // MediaProjection consent launcher for system audio.
-    // On Android 14+ the MediaProjection must be created inside a foreground
-    // service, so we only forward the resultCode + data Intent to the service.
     val mediaProjectionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -145,12 +159,29 @@ fun MainScreen(
     }
 
     val imagePickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        uri?.let(viewModel::processImage)
+        uri?.let {
+            currentMode = MainViewMode.CAMERA
+            viewModel.processImage(it)
+        }
     }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
-        pendingCameraUri?.takeIf { saved }?.let(viewModel::processImage)
+        pendingCameraUri?.takeIf { saved }?.let {
+            currentMode = MainViewMode.CAMERA
+            viewModel.processImage(it)
+        }
         pendingCameraUri = null
+    }
+
+    fun launchCamera() {
+        val photoDir = File(context.cacheDir, "ocr-photos").apply { mkdirs() }
+        val photo = File.createTempFile("sign-", ".jpg", photoDir)
+        pendingCameraUri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            photo,
+        )
+        cameraLauncher.launch(pendingCameraUri!!)
     }
 
     LaunchedEffect(error) {
@@ -161,60 +192,429 @@ fun MainScreen(
     }
 
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             TopAppBar(
+                scrollBehavior = scrollBehavior,
                 title = {
-                    Row(
-                        modifier = Modifier.clickable { viewModel.toggleLanguageDirection() },
-                        verticalAlignment = Alignment.CenterVertically,
+                    // Clickable Language Switcher Pill
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                        modifier = Modifier.clickable { viewModel.toggleLanguageDirection() }
                     ) {
-                        Text(
-                            text = LanguageUtils.displayName(settings.sourceLanguage),
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        Text(
-                            text = " \u2192 ",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Text(
-                            text = LanguageUtils.displayName(settings.targetLanguage),
-                            style = MaterialTheme.typography.titleMedium
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = LanguageUtils.displayName(settings.sourceLanguage),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Icon(
+                                imageVector = Icons.Default.SwapHoriz,
+                                contentDescription = "Swap language direction",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 6.dp).size(20.dp),
+                            )
+                            Text(
+                                text = LanguageUtils.displayName(settings.targetLanguage),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
                     }
                 },
                 actions = {
+                    // Compact Audio Source Selector Chip
+                    FilterChip(
+                        selected = settings.audioSource == AudioCaptureManager.Source.SYSTEM_AUDIO,
+                        onClick = {
+                            val next = if (settings.audioSource == AudioCaptureManager.Source.MICROPHONE) {
+                                AudioCaptureManager.Source.SYSTEM_AUDIO
+                            } else {
+                                AudioCaptureManager.Source.MICROPHONE
+                            }
+                            viewModel.updateAudioSource(next)
+                        },
+                        label = {
+                            Text(
+                                if (settings.audioSource == AudioCaptureManager.Source.SYSTEM_AUDIO) "System" else "Mic",
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (settings.audioSource == AudioCaptureManager.Source.SYSTEM_AUDIO) {
+                                    Icons.Default.Headphones
+                                } else {
+                                    Icons.Default.Mic
+                                },
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
+                        modifier = Modifier.padding(end = 4.dp),
+                    )
+
                     IconButton(onClick = onNavigateToSettings) {
                         Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.action_settings))
                     }
                 }
-                        )
-                    },
+            )
+        },
         snackbarHost = { SnackbarHost(snackbarHostState) },
-        floatingActionButton = {
-            if (modelStatus is ModelStatus.Ready) {
-                FloatingActionButton(
-                    onClick = {
-                        if (isRunning) {
-                            viewModel.stopTranslation()
-                        } else if (!isStarting) {
-                            if (settings.audioSource == AudioCaptureManager.Source.SYSTEM_AUDIO) {
-                                val projectionManager = context.getSystemService(
-                                    Context.MEDIA_PROJECTION_SERVICE
-                                ) as MediaProjectionManager
-                                mediaProjectionLauncher.launch(
-                                    projectionManager.createScreenCaptureIntent()
-                                )
-                            } else {
-                                viewModel.startTranslation()
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(horizontal = 14.dp),
+        ) {
+            // Mode Pill Selector: [ Stream | Face-to-Face | Camera ]
+            SingleChoiceSegmentedButtonRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp)
+            ) {
+                SegmentedButton(
+                    selected = currentMode == MainViewMode.STREAM,
+                    onClick = { currentMode = MainViewMode.STREAM },
+                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 3),
+                    icon = { Icon(Icons.Default.Forum, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                ) {
+                    Text("Stream", maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                }
+                SegmentedButton(
+                    selected = currentMode == MainViewMode.FACE_TO_FACE,
+                    onClick = { currentMode = MainViewMode.FACE_TO_FACE },
+                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 3),
+                    icon = { Icon(Icons.Default.People, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                ) {
+                    Text("Face-to-Face", maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                }
+                SegmentedButton(
+                    selected = currentMode == MainViewMode.CAMERA,
+                    onClick = { currentMode = MainViewMode.CAMERA },
+                    shape = SegmentedButtonDefaults.itemShape(index = 2, count = 3),
+                    icon = { Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                ) {
+                    Text("Camera", maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+
+            // Compact Model Download / Initialization Banner (Only when not ready)
+            when (val status = modelStatus) {
+                is ModelStatus.NotDownloaded -> {
+                    Card(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                "Offline model not downloaded",
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f),
+                            )
+                            FilledTonalButton(onClick = { viewModel.downloadModel() }) {
+                                Text("Download (~1.1 GB)", style = MaterialTheme.typography.labelSmall)
                             }
                         }
+                    }
+                }
+                is ModelStatus.Downloading -> {
+                    Card(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            Text(
+                                "Downloading translation model (${(status.progress * 100).toInt()}%)...",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            androidx.compose.material3.LinearProgressIndicator(
+                                progress = { status.progress },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
+                is ModelStatus.Initializing -> {
+                    Card(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Initializing offline model…", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+                is ModelStatus.Error -> {
+                    Card(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                "Model error: ${status.message}",
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f),
+                            )
+                            FilledTonalButton(onClick = { viewModel.downloadModel() }) {
+                                Text("Retry", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+                ModelStatus.Ready -> {
+                    if (!isTranslationModelLoaded) {
+                        FilledTonalButton(
+                            onClick = { viewModel.loadTranslationModel() },
+                            enabled = !isTranslationModelLoading,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                        ) {
+                            if (isTranslationModelLoading) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Loading model...", style = MaterialTheme.typography.labelSmall)
+                            } else {
+                                Text("Load translation model into RAM", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            // Main Content Body According to Active Mode
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                when (currentMode) {
+                    MainViewMode.STREAM -> {
+                        StreamModeContent(
+                            history = translationHistory,
+                            pendingSegments = segments.filter { !it.isComplete },
+                            showOriginal = settings.showOriginalText,
+                            searchQuery = historySearchQuery,
+                            playingHistoryEntryId = playingHistoryEntryId,
+                            isRunning = isRunning,
+                            isPaused = isPaused,
+                            isStarting = isStarting,
+                            onSearchQueryChanged = viewModel::updateHistorySearchQuery,
+                            onSpeak = viewModel::speakHistory,
+                            onDelete = viewModel::deleteHistoryEntry,
+                            onClearAll = viewModel::clearAllHistory,
+                            onResume = viewModel::resumeTranslation,
+                            onToggleMic = {
+                                if (isRunning) {
+                                    viewModel.stopTranslation()
+                                } else if (!isStarting) {
+                                    if (settings.audioSource == AudioCaptureManager.Source.SYSTEM_AUDIO) {
+                                        val projectionManager = context.getSystemService(
+                                            Context.MEDIA_PROJECTION_SERVICE
+                                        ) as MediaProjectionManager
+                                        mediaProjectionLauncher.launch(projectionManager.createScreenCaptureIntent())
+                                    } else {
+                                        viewModel.startTranslation()
+                                    }
+                                }
+                            },
+                            onPickPhoto = { imagePickerLauncher.launch("image/*") },
+                            onTakePhoto = { launchCamera() },
+                        )
+                    }
+
+                    MainViewMode.FACE_TO_FACE -> {
+                        FaceToFaceModeContent(
+                            sourceLang = settings.sourceLanguage,
+                            targetLang = settings.targetLanguage,
+                            history = translationHistory,
+                            pendingSegments = segments.filter { !it.isComplete },
+                            isRunning = isRunning,
+                            isStarting = isStarting,
+                            onSpeak = viewModel::speakHistory,
+                            onStartSpeakSource = {
+                                if (!isRunning && !isStarting) {
+                                    viewModel.startTranslation()
+                                } else if (isRunning) {
+                                    viewModel.stopTranslation()
+                                }
+                            },
+                            onStartSpeakTarget = {
+                                if (!isRunning && !isStarting) {
+                                    viewModel.toggleLanguageDirection()
+                                    viewModel.startTranslation()
+                                } else if (isRunning) {
+                                    viewModel.stopTranslation()
+                                }
+                            },
+                            onSwapDirection = viewModel::toggleLanguageDirection,
+                        )
+                    }
+
+                    MainViewMode.CAMERA -> {
+                        CameraModeContent(
+                            imageOcrReview = imageOcrReview,
+                            isProcessingImage = isProcessingImage,
+                            onPickGallery = { imagePickerLauncher.launch("image/*") },
+                            onTakePhoto = { launchCamera() },
+                            onToggleCandidate = viewModel::toggleImageCandidate,
+                            onSelectAllCandidates = { viewModel.setAllImageCandidates(true) },
+                            onDeselectAllCandidates = { viewModel.setAllImageCandidates(false) },
+                            onToggleChineseOnly = viewModel::toggleChineseOnly,
+                            onSelectInBounds = viewModel::selectCandidatesInBounds,
+                            onTranslate = {
+                                viewModel.translateSelectedImageText()
+                                currentMode = MainViewMode.STREAM
+                            },
+                            onDismiss = viewModel::dismissImageReview,
+                            onStop = viewModel::stopImageTranslation,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Mode 1: Maximized Stream Mode with Floating Bottom Action Dock. */
+@Composable
+private fun StreamModeContent(
+    history: List<TranslationHistoryEntry>,
+    pendingSegments: List<TranslationUiState.Segment>,
+    showOriginal: Boolean,
+    searchQuery: String,
+    playingHistoryEntryId: Long?,
+    isRunning: Boolean,
+    isPaused: Boolean,
+    isStarting: Boolean,
+    onSearchQueryChanged: (String) -> Unit,
+    onSpeak: (TranslationHistoryEntry) -> Unit,
+    onDelete: (TranslationHistoryEntry) -> Unit,
+    onClearAll: () -> Unit,
+    onResume: () -> Unit,
+    onToggleMic: () -> Unit,
+    onPickPhoto: () -> Unit,
+    onTakePhoto: () -> Unit,
+) {
+    var searchVisible by remember { mutableStateOf(false) }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            if (searchVisible) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = onSearchQueryChanged,
+                    placeholder = { Text("Search translations…", style = MaterialTheme.typography.bodySmall) },
+                    leadingIcon = {
+                        Icon(Icons.Default.Search, contentDescription = "Search", modifier = Modifier.size(18.dp))
                     },
+                    trailingIcon = {
+                        IconButton(onClick = {
+                            onSearchQueryChanged("")
+                            searchVisible = false
+                        }) {
+                            Icon(Icons.Default.Close, contentDescription = "Close search", modifier = Modifier.size(16.dp))
+                        }
+                    },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                    shape = MaterialTheme.shapes.medium,
+                )
+            }
+
+            // Maximized Translation Context View
+            SegmentHistory(
+                history = history,
+                pendingSegments = pendingSegments,
+                showOriginal = showOriginal,
+                searchQuery = searchQuery,
+                onSearchQueryChanged = onSearchQueryChanged,
+                onSpeak = onSpeak,
+                playingHistoryEntryId = playingHistoryEntryId,
+                onDelete = onDelete,
+                onClearAll = onClearAll,
+                modifier = Modifier.weight(1f),
+            )
+
+            // Paused / Inactivity Notification Banner
+            AnimatedVisibility(
+                visible = isRunning && isPaused,
+                enter = fadeIn() + slideInVertically(),
+                exit = fadeOut() + slideOutVertically(),
+            ) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            "Auto-paused due to inactivity",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        )
+                        FilledTonalButton(onClick = onResume, modifier = Modifier.height(28.dp)) {
+                            Text("Resume", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(72.dp)) // Space for floating bottom dock
+        }
+
+        // Modern Floating Action Dock
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.95f),
+            shadowElevation = 6.dp,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+            ) {
+                // Photo button
+                IconButton(onClick = onPickPhoto) {
+                    Icon(
+                        imageVector = Icons.Default.PhotoLibrary,
+                        contentDescription = "Pick photo",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                // Primary Mic FAB
+                FloatingActionButton(
+                    onClick = onToggleMic,
                     containerColor = when {
                         isRunning -> MaterialTheme.colorScheme.error
                         isStarting -> MaterialTheme.colorScheme.surfaceVariant
                         else -> MaterialTheme.colorScheme.primary
-                    }
+                    },
+                    modifier = Modifier.size(56.dp)
                 ) {
                     when {
                         isStarting -> CircularProgressIndicator(
@@ -232,264 +632,302 @@ fun MainScreen(
                         )
                     }
                 }
+
+                // Search Toggle button
+                IconButton(onClick = { searchVisible = !searchVisible }) {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = "Search history",
+                        tint = if (searchVisible) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
-    ) { padding ->
-        Column(
+    }
+}
+
+/** Mode 2: Face-to-Face Travel Split Conversation Mode. */
+@Composable
+private fun FaceToFaceModeContent(
+    sourceLang: String,
+    targetLang: String,
+    history: List<TranslationHistoryEntry>,
+    pendingSegments: List<TranslationUiState.Segment>,
+    isRunning: Boolean,
+    isStarting: Boolean,
+    onSpeak: (TranslationHistoryEntry) -> Unit,
+    onStartSpeakSource: () -> Unit,
+    onStartSpeakTarget: () -> Unit,
+    onSwapDirection: () -> Unit,
+) {
+    val latestEntry = history.lastOrNull()
+    val latestPending = pendingSegments.lastOrNull()
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // TOP CARD: Rotated 180° for the person sitting across from you
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
             modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 16.dp),
+                .weight(1f)
+                .fillMaxWidth()
+                .graphicsLayer { rotationZ = 180f }
         ) {
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Audio source selector
-            AudioSourceSelector(
-                selected = settings.audioSource,
-                onSelect = { viewModel.updateAudioSource(it) },
-                enabled = !isRunning,
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-            if (isProcessingImage) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Extracting and translating photo…")
-                    Spacer(modifier = Modifier.width(8.dp))
-                    FilledTonalButton(onClick = viewModel::stopImageTranslation) { Text("Stop") }
-                }
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    FilledTonalButton(
-                        onClick = { imagePickerLauncher.launch("image/*") },
-                        enabled = modelStatus is ModelStatus.Ready && !isRunning && !isStarting,
-                        modifier = Modifier.weight(1f),
-                    ) { Text("Choose photo") }
-                    FilledTonalButton(
-                        onClick = {
-                            val photoDir = File(context.cacheDir, "ocr-photos").apply { mkdirs() }
-                            val photo = File.createTempFile("sign-", ".jpg", photoDir)
-                            pendingCameraUri = FileProvider.getUriForFile(
-                                context,
-                                "${context.packageName}.fileprovider",
-                                photo,
-                            )
-                            cameraLauncher.launch(pendingCameraUri!!)
-                        },
-                        enabled = modelStatus is ModelStatus.Ready && !isRunning && !isStarting,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Take photo")
+                    Text(
+                        LanguageUtils.displayName(targetLang).uppercase(),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.7f),
+                    )
+                    latestEntry?.let { entry ->
+                        IconButton(onClick = { onSpeak(entry) }, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = "Play voice")
+                        }
                     }
                 }
-            }
 
-            imageOcrReview?.let { review ->
-                Spacer(modifier = Modifier.height(8.dp))
-                ImageOcrReviewPanel(
-                    review = review,
-                    translating = isProcessingImage,
-                    onToggle = viewModel::toggleImageCandidate,
-                    onSelectAll = { viewModel.setAllImageCandidates(true) },
-                    onDeselectAll = { viewModel.setAllImageCandidates(false) },
-                    onToggleChineseOnly = viewModel::toggleChineseOnly,
-                    onSelectInBounds = viewModel::selectCandidatesInBounds,
-                    onTranslate = viewModel::translateSelectedImageText,
-                    onDismiss = viewModel::dismissImageReview,
+                Text(
+                    text = latestPending?.translation ?: latestEntry?.translatedText ?: "Speak to begin…",
+                    style = MaterialTheme.typography.headlineMedium.copy(fontSize = 24.sp),
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    textAlign = TextAlign.Start,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Text(
+                    text = "Facing other person",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.5f),
+                )
+            }
+        }
+
+        // Center Split Divider & Direction Swap
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            HorizontalDivider(modifier = Modifier.weight(1f))
+            IconButton(onClick = onSwapDirection) {
+                Icon(
+                    imageVector = Icons.Default.SwapVert,
+                    contentDescription = "Swap speaker direction",
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
+            HorizontalDivider(modifier = Modifier.weight(1f))
+        }
+
+        // BOTTOM CARD: Your perspective
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    LanguageUtils.displayName(sourceLang).uppercase(),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                )
+
+                Text(
+                    text = latestPending?.source ?: latestEntry?.sourceText ?: "Press below to speak…",
+                    style = MaterialTheme.typography.headlineSmall.copy(fontSize = 20.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Start,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Text(
+                    text = "Your language",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Dual Mic Action Buttons
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Button(
+                onClick = onStartSpeakSource,
+                modifier = Modifier.weight(1f).height(48.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (isRunning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                )
+            ) {
+                Icon(if (isRunning) Icons.Default.Stop else Icons.Default.Mic, contentDescription = null)
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    if (isRunning) "Stop" else "Speak ${LanguageUtils.displayName(sourceLang)}",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelMedium,
                 )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Model status
-            if (modelStatus is ModelStatus.Ready) {
-                FilledTonalButton(
-                    onClick = { viewModel.loadTranslationModel() },
-                    enabled = !isTranslationModelLoading && !isTranslationModelLoaded,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    when {
-                        isTranslationModelLoaded -> Text("Translation model loaded")
-                        isTranslationModelLoading -> {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Loading translation model...")
-                        }
-                        else -> Text("Load translation model")
-                    }
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-            }
-            when (val status = modelStatus) {
-                is ModelStatus.NotDownloaded -> {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.errorContainer
-                        )
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text(
-                                stringResource(R.string.model_not_downloaded),
-                                style = MaterialTheme.typography.bodyLarge
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            FilledTonalButton(onClick = { viewModel.downloadModel() }) {
-                                Text(stringResource(R.string.model_download_button))
-                            }
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(16.dp))
-                }
-
-                is ModelStatus.Downloading -> {
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text(
-                                stringResource(R.string.model_downloading),
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                            Text(
-                                status.currentFile,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            LinearProgressIndicator(
-                                progress = { status.progress },
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Text(
-                                "${(status.progress * 100).toInt()}%",
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.align(Alignment.End)
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(16.dp))
-                }
-
-                is ModelStatus.Initializing -> {
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text(
-                                stringResource(R.string.model_initializing),
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                            if (status.step.isNotBlank()) {
-                                Text(
-                                    status.step,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(16.dp))
-                }
-
-                is ModelStatus.Error -> {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.errorContainer
-                        )
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text(
-                                stringResource(R.string.model_download_error, status.message),
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            FilledTonalButton(onClick = { viewModel.downloadModel() }) {
-                                Text(stringResource(R.string.action_retry))
-                            }
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(16.dp))
-                }
-
-                ModelStatus.Ready -> { /* Ready, no card needed */ }
-            }
-
-            SegmentHistory(
-                history = translationHistory,
-                pendingSegments = segments.filter { !it.isComplete },
-                showOriginal = settings.showOriginalText,
-                searchQuery = historySearchQuery,
-                onSearchQueryChanged = viewModel::updateHistorySearchQuery,
-                onSpeak = viewModel::speakHistory,
-                onDelete = viewModel::deleteHistoryEntry,
-                onClearAll = viewModel::clearAllHistory,
-                modifier = Modifier.weight(1f),
-            )
-
-            // Listening indicator / Paused state banner
-            AnimatedVisibility(
-                visible = isRunning,
-                enter = fadeIn(),
-                exit = fadeOut()
+            Button(
+                onClick = onStartSpeakTarget,
+                modifier = Modifier.weight(1f).height(48.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.secondary
+                )
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
+                Icon(Icons.Default.Mic, contentDescription = null)
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    "Speak ${LanguageUtils.displayName(targetLang)}",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+    }
+}
+
+/** Mode 3: Dedicated Camera / Photo OCR Mode with Pull Selection Box. */
+@Composable
+private fun CameraModeContent(
+    imageOcrReview: MainViewModel.ImageOcrReview?,
+    isProcessingImage: Boolean,
+    onPickGallery: () -> Unit,
+    onTakePhoto: () -> Unit,
+    onToggleCandidate: (Int) -> Unit,
+    onSelectAllCandidates: () -> Unit,
+    onDeselectAllCandidates: () -> Unit,
+    onToggleChineseOnly: () -> Unit,
+    onSelectInBounds: (android.graphics.Rect) -> Unit,
+    onTranslate: () -> Unit,
+    onDismiss: () -> Unit,
+    onStop: () -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        if (isProcessingImage) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Extracting and translating text…", style = MaterialTheme.typography.bodyMedium)
+                Spacer(modifier = Modifier.width(8.dp))
+                FilledTonalButton(onClick = onStop) { Text("Stop") }
+            }
+        }
+
+        if (imageOcrReview != null) {
+            ImageOcrReviewPanel(
+                review = imageOcrReview,
+                translating = isProcessingImage,
+                onToggle = onToggleCandidate,
+                onSelectAll = onSelectAllCandidates,
+                onDeselectAll = onDeselectAllCandidates,
+                onToggleChineseOnly = onToggleChineseOnly,
+                onSelectInBounds = onSelectInBounds,
+                onTranslate = onTranslate,
+                onDismiss = onDismiss,
+            )
+        } else {
+            // No image selected: Clean photo action cards
+            Column(
+                modifier = Modifier.fillMaxSize().padding(16.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Card(
+                    onClick = onTakePhoto,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
                 ) {
-                    if (isPaused) {
-                        Text(
-                            "Translation paused",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Row(
+                        modifier = Modifier.padding(24.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CameraAlt,
+                            contentDescription = null,
+                            modifier = Modifier.size(36.dp),
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        FilledTonalButton(
-                            onClick = viewModel::resumeTranslation,
-                            modifier = Modifier.height(28.dp),
-                        ) {
-                            Text("Resume", style = MaterialTheme.typography.labelSmall)
+                        Spacer(modifier = Modifier.width(16.dp))
+                        Column {
+                            Text(
+                                "Take Photo with Camera",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                            Text(
+                                "Instant translation of signs, menus, and text",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
+                            )
                         }
-                    } else {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp
+                    }
+                }
+
+                Card(
+                    onClick = onPickGallery,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(24.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PhotoLibrary,
+                            contentDescription = null,
+                            modifier = Modifier.size(36.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            stringResource(R.string.status_listening),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
+                        Spacer(modifier = Modifier.width(16.dp))
+                        Column {
+                            Text(
+                                "Choose from Photo Gallery",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                "Select an existing photo or screenshot",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                            )
+                        }
                     }
                 }
             }
-
-            Spacer(modifier = Modifier.height(80.dp)) // Space for FAB
         }
     }
 }
@@ -517,7 +955,6 @@ private fun ImageOcrReviewPanel(
     }
     val selectedCount = review.candidates.count { it.selected }
 
-    // Interactive Pull Selection Box state (normalized 0f..1f within container)
     var cropMode by remember { mutableStateOf(false) }
     var boxLeft by remember(bitmap) { mutableStateOf(0.15f) }
     var boxTop by remember(bitmap) { mutableStateOf(0.25f) }
@@ -546,7 +983,7 @@ private fun ImageOcrReviewPanel(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    if (cropMode) "Pull corner handles over Chinese text" else "Tap text or use pull box",
+                    if (cropMode) "Pull corner handles over Chinese text" else "Tap text or pull box",
                     style = MaterialTheme.typography.titleSmall,
                 )
                 Text(
@@ -558,7 +995,7 @@ private fun ImageOcrReviewPanel(
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            // Control Bar: Pull Box Mode Toggle & Chinese Only Filter Toggle
+            // Pull Box Mode & Chinese Only Filter
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -742,14 +1179,12 @@ private fun ImageOcrReviewPanel(
                         val rightPx = boxRight * w
                         val bottomPx = boxBottom * h
 
-                        // Semi-transparent highlight inside crop box
                         drawRect(
                             color = Color(0x3300E676),
                             topLeft = Offset(leftPx, topPx),
                             size = Size(rightPx - leftPx, bottomPx - topPx),
                         )
 
-                        // Boundary stroke
                         drawRect(
                             color = Color(0xFF00E676),
                             topLeft = Offset(leftPx, topPx),
@@ -757,7 +1192,6 @@ private fun ImageOcrReviewPanel(
                             style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.5.dp.toPx()),
                         )
 
-                        // 4 corner pull handles
                         val handleRadius = 9.dp.toPx()
                         val handleColor = Color(0xFF00E676)
                         val handleBorder = Color.White
@@ -859,6 +1293,7 @@ private fun SegmentHistory(
     searchQuery: String,
     onSearchQueryChanged: (String) -> Unit,
     onSpeak: (TranslationHistoryEntry) -> Unit,
+    playingHistoryEntryId: Long?,
     onDelete: (TranslationHistoryEntry) -> Unit,
     onClearAll: () -> Unit,
     modifier: Modifier = Modifier,
@@ -928,38 +1363,6 @@ private fun SegmentHistory(
                 }
             }
 
-            if (history.isNotEmpty() || searchQuery.isNotEmpty()) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = onSearchQueryChanged,
-                    placeholder = { Text("Search translations…", style = MaterialTheme.typography.bodySmall) },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = "Search",
-                            modifier = Modifier.size(18.dp),
-                        )
-                    },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { onSearchQueryChanged("") }) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "Clear search",
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
-                    shape = MaterialTheme.shapes.medium,
-                )
-            }
-
             if (history.isEmpty() && pendingSegments.isEmpty()) {
                 Box(
                     modifier = Modifier
@@ -1003,6 +1406,7 @@ private fun SegmentHistory(
                             HistoryEntry(
                                 entry = entry,
                                 showOriginal = showOriginal,
+                                isSpeaking = entry.id == playingHistoryEntryId,
                                 onSpeak = { onSpeak(entry) },
                                 onDelete = { onDelete(entry) },
                             )
@@ -1039,6 +1443,7 @@ private fun SegmentHistory(
 private fun HistoryEntry(
     entry: TranslationHistoryEntry,
     showOriginal: Boolean,
+    isSpeaking: Boolean,
     onSpeak: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -1060,8 +1465,8 @@ private fun HistoryEntry(
                 )
                 IconButton(onClick = onSpeak) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.VolumeUp,
-                        contentDescription = "Speak translation",
+                        imageVector = if (isSpeaking) Icons.Default.Stop else Icons.AutoMirrored.Filled.VolumeUp,
+                        contentDescription = if (isSpeaking) "Stop playback" else "Speak translation",
                     )
                 }
                 IconButton(onClick = onDelete) {
@@ -1071,93 +1476,6 @@ private fun HistoryEntry(
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun TextSection(
-    label: String,
-    text: String,
-    placeholder: String,
-    textStyle: TextStyle,
-    textColor: Color,
-    containerColor: Color,
-    modifier: Modifier = Modifier,
-) {
-    val scrollState = rememberScrollState()
-
-    LaunchedEffect(text) {
-        if (text.isNotBlank()) {
-            scrollState.animateScrollTo(scrollState.maxValue)
-        }
-    }
-
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = containerColor)
-    ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = textColor.copy(alpha = 0.6f),
-                modifier = Modifier.padding(start = 12.dp, top = 8.dp, end = 12.dp),
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .verticalScroll(scrollState)
-                    .padding(start = 12.dp, end = 12.dp, bottom = 12.dp, top = 4.dp),
-            ) {
-                Text(
-                    text = text.ifBlank { placeholder },
-                    style = textStyle,
-                    color = if (text.isBlank()) textColor.copy(alpha = 0.4f) else textColor,
-                )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun AudioSourceSelector(
-    selected: AudioCaptureManager.Source,
-    onSelect: (AudioCaptureManager.Source) -> Unit,
-    enabled: Boolean,
-) {
-    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-        SegmentedButton(
-            selected = selected == AudioCaptureManager.Source.MICROPHONE,
-            onClick = { onSelect(AudioCaptureManager.Source.MICROPHONE) },
-            shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-            enabled = enabled,
-            icon = {
-                Icon(
-                    Icons.Default.Mic,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-        ) {
-            Text(stringResource(R.string.audio_source_microphone))
-        }
-        SegmentedButton(
-            selected = selected == AudioCaptureManager.Source.SYSTEM_AUDIO,
-            onClick = { onSelect(AudioCaptureManager.Source.SYSTEM_AUDIO) },
-            shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-            enabled = enabled,
-            icon = {
-                Icon(
-                    Icons.AutoMirrored.Filled.VolumeUp,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-        ) {
-            Text(stringResource(R.string.audio_source_system_audio))
         }
     }
 }

@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
@@ -87,6 +88,10 @@ class MainViewModel @Inject constructor(
 
     private val _historySearchQuery = MutableStateFlow("")
     val historySearchQuery: StateFlow<String> = _historySearchQuery.asStateFlow()
+
+    private val _playingHistoryEntryId = MutableStateFlow<Long?>(null)
+    val playingHistoryEntryId: StateFlow<Long?> = _playingHistoryEntryId.asStateFlow()
+    private var historyPlaybackJob: Job? = null
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val translationHistory: StateFlow<List<TranslationHistoryEntry>> = _historySearchQuery
@@ -445,6 +450,27 @@ class MainViewModel @Inject constructor(
 
     /** Replays a saved translation in the language it was originally translated into. */
     fun speakHistory(entry: TranslationHistoryEntry) {
+        if (_playingHistoryEntryId.value == entry.id) {
+            ttsEngine.stop()
+            historyPlaybackJob?.cancel()
+            historyPlaybackJob = null
+            _playingHistoryEntryId.value = null
+            return
+        }
+
+        // Replay always starts from the beginning, rather than appending to a
+        // prior message or resuming its queued sentences.
+        ttsEngine.stop()
+        historyPlaybackJob?.cancel()
+        _playingHistoryEntryId.value = entry.id
+        historyPlaybackJob = viewModelScope.launch {
+            ttsEngine.isSpeaking.filter { it }.first()
+            ttsEngine.isSpeaking.filter { !it }.first()
+            if (_playingHistoryEntryId.value == entry.id) {
+                _playingHistoryEntryId.value = null
+            }
+        }
+
         val current = settings.value
         val targetLocale = Locale.forLanguageTag(entry.targetLanguage)
         ttsEngine.initialize(targetLocale) {
@@ -485,6 +511,13 @@ class MainViewModel @Inject constructor(
             val current = settings.value
             settingsRepository.updateSourceLanguage(current.targetLanguage)
             settingsRepository.updateTargetLanguage(current.sourceLanguage)
+        }
+    }
+
+    fun setLanguageDirection(source: String, target: String) {
+        viewModelScope.launch {
+            settingsRepository.updateSourceLanguage(source)
+            settingsRepository.updateTargetLanguage(target)
         }
     }
 

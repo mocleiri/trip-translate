@@ -178,6 +178,17 @@ class TranslationService : Service() {
                 // callbacks from receiving audio. The Flow is unused by the
                 // Android adapter and remains only for interface compatibility.
                 audioCaptureManager.diagnostics = null
+
+                // ML Kit closes its engine for non-recoverable issues (for
+                // example, a missing offline language pack). Do not leave the
+                // foreground service appearing to listen after that happens.
+                launch {
+                    speechRecognizer.fatalErrors.collect { message ->
+                        Log.e(TAG, "Fatal speech recognition error: $message")
+                        uiState.setError(message)
+                        stopPipeline()
+                    }
+                }
                 speechRecognizer.startRecognition(emptyFlow())
                 resetInactivityTimer()
 

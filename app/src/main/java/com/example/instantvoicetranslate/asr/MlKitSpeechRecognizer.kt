@@ -3,6 +3,8 @@ package com.example.instantvoicetranslate.asr
 import android.content.Context
 import android.util.Log
 import com.google.mlkit.genai.common.audio.AudioSource
+import com.google.mlkit.genai.common.DownloadStatus
+import com.google.mlkit.genai.common.FeatureStatus
 import com.google.mlkit.genai.speechrecognition.SpeechRecognition
 import com.google.mlkit.genai.speechrecognition.SpeechRecognizer as MlKitPlatformRecognizer
 import com.google.mlkit.genai.speechrecognition.SpeechRecognizerOptions
@@ -37,6 +39,7 @@ class MlKitSpeechRecognizer @Inject constructor(
 ) : SpeechRecognizer {
     companion object {
         private const val TAG = "MlKitSpeechRecognizer"
+        private const val NORMAL_RESTART_DELAY_MS = 750L
     }
 
     private val _partialText = MutableStateFlow("")
@@ -44,6 +47,9 @@ class MlKitSpeechRecognizer @Inject constructor(
 
     private val _recognizedSegments = MutableSharedFlow<String>(extraBufferCapacity = 16)
     override val recognizedSegments: SharedFlow<String> = _recognizedSegments.asSharedFlow()
+
+    private val _fatalErrors = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    override val fatalErrors: SharedFlow<String> = _fatalErrors.asSharedFlow()
 
     private val _isReady = MutableStateFlow(false)
     override val isReady: StateFlow<Boolean> = _isReady.asStateFlow()
@@ -61,10 +67,7 @@ class MlKitSpeechRecognizer @Inject constructor(
             releaseInternal()
             _currentLanguage.value = language
 
-            val targetLocale = when (language.lowercase()) {
-                "zh" -> Locale.SIMPLIFIED_CHINESE
-                else -> Locale.forLanguageTag(language)
-            }
+            val targetLocale = speechLocaleFor(language)
 
             val options = speechRecognizerOptions {
                 locale = targetLocale
@@ -72,6 +75,32 @@ class MlKitSpeechRecognizer @Inject constructor(
             }
 
             val client = SpeechRecognition.getClient(options)
+            when (client.checkStatus()) {
+                FeatureStatus.AVAILABLE -> {
+                    Log.i(TAG, "ML Kit speech model is already available for $targetLocale")
+                }
+                FeatureStatus.DOWNLOADABLE,
+                FeatureStatus.DOWNLOADING -> {
+                    Log.i(TAG, "Downloading ML Kit speech model for $targetLocale")
+                    client.download().collect { downloadStatus ->
+                        when (downloadStatus) {
+                            is DownloadStatus.DownloadStarted ->
+                                Log.i(TAG, "ML Kit speech model download started for $targetLocale")
+                            is DownloadStatus.DownloadProgress ->
+                                Log.d(TAG, "ML Kit speech model download in progress for $targetLocale")
+                            is DownloadStatus.DownloadCompleted ->
+                                Log.i(TAG, "ML Kit speech model download completed for $targetLocale")
+                            is DownloadStatus.DownloadFailed ->
+                                throw IllegalStateException(
+                                    "Could not download the offline speech model for ${targetLocale.displayName}",
+                                )
+                        }
+                    }
+                }
+                else -> throw IllegalStateException(
+                    "Offline speech recognition is unavailable for ${targetLocale.displayName}",
+                )
+            }
             mlKitRecognizer = client
             _isReady.value = true
             Log.i(TAG, "ML Kit SpeechRecognizer initialized in Basic Mode for locale: $targetLocale")
@@ -90,6 +119,7 @@ class MlKitSpeechRecognizer @Inject constructor(
 
         recognitionJob = scope.launch {
             while (isListening) {
+                var completedNormally = false
                 try {
                     val request = speechRecognizerRequest {
                         audioSource = AudioSource.fromMic()
@@ -111,19 +141,29 @@ class MlKitSpeechRecognizer @Inject constructor(
                             }
                             is SpeechRecognizerResponse.ErrorResponse -> {
                                 Log.w(TAG, "ML Kit recognition error", response.e)
-                                _partialText.value = ""
+                                stopForFatalError(response.e)
                             }
                             is SpeechRecognizerResponse.CompletedResponse -> {
                                 Log.d(TAG, "ML Kit recognition session completed")
                                 _partialText.value = ""
+                                completedNormally = true
                             }
                         }
                     }
                 } catch (e: Exception) {
                     if (isListening) {
                         Log.e(TAG, "Exception during ML Kit recognition flow", e)
-                        kotlinx.coroutines.delay(500L)
+                        stopForFatalError(e)
                     }
+                }
+
+                // A completed session can occur after a recognized utterance.
+                // Keep continuous listening, but never immediately reopen the
+                // microphone and never retry an error that closed the engine.
+                if (isListening && completedNormally) {
+                    kotlinx.coroutines.delay(NORMAL_RESTART_DELAY_MS)
+                } else {
+                    break
                 }
             }
         }
@@ -159,5 +199,32 @@ class MlKitSpeechRecognizer @Inject constructor(
             Log.w(TAG, "Error closing ML Kit recognizer", e)
         }
         mlKitRecognizer = null
+    }
+
+    private fun stopForFatalError(error: Exception) {
+        if (!isListening) return
+        isListening = false
+        _partialText.value = ""
+        _isReady.value = false
+        val languageName = speechLocaleFor(_currentLanguage.value).displayName
+        val message = "Offline speech recognition is unavailable. Download or enable the $languageName voice typing language pack, then try again."
+        Log.e(TAG, "Stopping recognition after fatal ML Kit error: ${error.message}")
+        _fatalErrors.tryEmit(message)
+        scope.launch(Dispatchers.Default) {
+            try {
+                mlKitRecognizer?.stopRecognition()
+            } catch (stopError: Exception) {
+                Log.w(TAG, "Error stopping ML Kit recognizer after fatal error", stopError)
+            }
+        }
+    }
+
+    /** ML Kit Basic mode supports these documented locales for this app. */
+    private fun speechLocaleFor(language: String): Locale {
+        return when (language.lowercase()) {
+            "en" -> Locale.US
+            "zh" -> Locale.forLanguageTag("cmn-Hans-CN")
+            else -> Locale.forLanguageTag(language)
+        }
     }
 }
