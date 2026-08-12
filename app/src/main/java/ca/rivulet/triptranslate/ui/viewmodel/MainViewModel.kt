@@ -541,7 +541,7 @@ class MainViewModel @Inject constructor(
         val selectedRaw = review.candidates.filter { it.selected }.map { it.text }
         val srcLang = review.sourceLanguage
         val tgtLang = review.targetLanguage
-        val selected = if (review.languageFilterOnly) {
+        val selectedLines = if (review.languageFilterOnly) {
             if (srcLang.startsWith("zh", ignoreCase = true)) {
                 selectedRaw.map { it.extractChineseCharacters() }.filter { it.isNotBlank() }
             } else {
@@ -550,43 +550,41 @@ class MainViewModel @Inject constructor(
         } else {
             selectedRaw
         }
-        if (selected.isEmpty() || translationUiState.isProcessingImage.value) {
-            if (selected.isEmpty()) translationUiState.setError("Select at least one text line")
+        if (selectedLines.isEmpty() || translationUiState.isProcessingImage.value) {
+            if (selectedLines.isEmpty()) translationUiState.setError("Select at least one text line")
             return
         }
 
         // Dismiss photo review panel immediately so user returns to the stream view
         dismissImageReview()
 
+        // Consolidate all selected lines into a single combined text block
+        val consolidatedText = selectedLines.joinToString("\n").trim()
+
         translationUiState.setProcessingImage(true)
         imageTranslationJob = viewModelScope.launch {
             try {
-                var previousTranslation: String? = null
-                for (line in selected) {
-                    translationUiState.updateOriginal(line)
-                    translator.translate(
-                        text = line,
-                        from = srcLang,
-                        to = tgtLang,
-                        previousTranslation = previousTranslation,
-                        onToken = { partial -> translationUiState.updateSegmentTranslation(line, partial) },
-                    ).onSuccess { translated ->
-                        previousTranslation = translated
-                        translationUiState.updateTranslated(translated)
-                        translationUiState.completeSegment(line, translated)
-                        translationHistoryRepository.save(
-                            line, translated, srcLang, tgtLang,
-                        )
-                        val currentSettings = settingsRepository.settings.first()
-                        if (currentSettings.autoSpeak) {
-                            val tgtLocale = Locale.forLanguageTag(tgtLang)
-                            val voice = currentSettings.ttsVoiceFor(tgtLang)
-                            ttsEngine.speak(translated, locale = tgtLocale, voiceName = voice)
-                        }
-                    }.onFailure { error ->
-                        Log.e(TAG, "Image translation failed", error)
-                        translationUiState.setError("Translation failed: ${error.message}")
+                translationUiState.updateOriginal(consolidatedText)
+                translator.translate(
+                    text = consolidatedText,
+                    from = srcLang,
+                    to = tgtLang,
+                    onToken = { partial -> translationUiState.updateSegmentTranslation(consolidatedText, partial) },
+                ).onSuccess { translated ->
+                    translationUiState.updateTranslated(translated)
+                    translationUiState.completeSegment(consolidatedText, translated)
+                    translationHistoryRepository.save(
+                        consolidatedText, translated, srcLang, tgtLang,
+                    )
+                    val currentSettings = settingsRepository.settings.first()
+                    if (currentSettings.autoSpeak) {
+                        val tgtLocale = Locale.forLanguageTag(tgtLang)
+                        val voice = currentSettings.ttsVoiceFor(tgtLang)
+                        ttsEngine.speak(translated, locale = tgtLocale, voiceName = voice)
                     }
+                }.onFailure { error ->
+                    Log.e(TAG, "Image translation failed", error)
+                    translationUiState.setError("Translation failed: ${error.message}")
                 }
             } catch (error: Exception) {
                 Log.e(TAG, "Image translation failed", error)

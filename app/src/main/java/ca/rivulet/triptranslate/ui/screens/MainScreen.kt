@@ -722,7 +722,7 @@ private fun StreamModeContent(
     }
 }
 
-/** Mode 2: Face-to-Face Travel Split Conversation Mode. */
+/** Mode 2: Face-to-Face Travel Split Conversation Mode with Swipeable Turn History. */
 @Composable
 private fun FaceToFaceModeContent(
     topLang: String,
@@ -756,123 +756,71 @@ private fun FaceToFaceModeContent(
         else -> Pair(null, null)
     }
 
-    val latestEntry = history.lastOrNull()
+    // Independent browsing history indices for Top and Bottom cards.
+    // null means "Latest / Live turn". 0 until history.size means a specific historical turn.
+    var topHistoryIndex by rememberSaveable(history.size) { mutableStateOf<Int?>(null) }
+    var bottomHistoryIndex by rememberSaveable(history.size) { mutableStateOf<Int?>(null) }
 
-    val topHistoryText = latestEntry?.let { entry ->
-        when {
-            entry.sourceLanguage.equals(topLang, ignoreCase = true) -> entry.sourceText
-            entry.targetLanguage.equals(topLang, ignoreCase = true) -> entry.translatedText
-            else -> null
+    val safeTopIndex = topHistoryIndex?.takeIf { it in history.indices }
+    val safeBottomIndex = bottomHistoryIndex?.takeIf { it in history.indices }
+
+    val topSelectedEntry = safeTopIndex?.let { history[it] } ?: history.lastOrNull()
+    val bottomSelectedEntry = safeBottomIndex?.let { history[it] } ?: history.lastOrNull()
+
+    // Replay from Top card: speaks the translation in bottomLang to the bottom person and updates bottom card
+    val handleReplayFromTop: () -> Unit = {
+        val entry = topSelectedEntry
+        if (entry != null) {
+            val textForBottom = if (entry.sourceLanguage.equals(bottomLang, ignoreCase = true)) {
+                entry.sourceText
+            } else {
+                entry.translatedText
+            }
+            val entryIdx = history.indexOfFirst { it.id == entry.id }
+            if (entryIdx != -1) {
+                bottomHistoryIndex = entryIdx
+            }
+            onSpeakBottom(textForBottom)
         }
     }
 
-    val bottomHistoryText = latestEntry?.let { entry ->
-        when {
-            entry.sourceLanguage.equals(bottomLang, ignoreCase = true) -> entry.sourceText
-            entry.targetLanguage.equals(bottomLang, ignoreCase = true) -> entry.translatedText
-            else -> null
+    // Replay from Bottom card: speaks the translation in topLang to the top person and updates top card
+    val handleReplayFromBottom: () -> Unit = {
+        val entry = bottomSelectedEntry
+        if (entry != null) {
+            val textForTop = if (entry.sourceLanguage.equals(topLang, ignoreCase = true)) {
+                entry.sourceText
+            } else {
+                entry.translatedText
+            }
+            val entryIdx = history.indexOfFirst { it.id == entry.id }
+            if (entryIdx != -1) {
+                topHistoryIndex = entryIdx
+            }
+            onSpeakTop(textForTop)
         }
-    }
-
-    val topDisplayText = when {
-        topLiveText != null -> topLiveText
-        hasActiveSpeech && activeSourceLang.equals(bottomLang, ignoreCase = true) -> LanguageUtils.translatingLabel(topLang)
-        else -> topHistoryText ?: LanguageUtils.promptLabel(topLang)
-    }
-
-    val bottomDisplayText = when {
-        bottomLiveText != null -> bottomLiveText
-        hasActiveSpeech && activeSourceLang.equals(topLang, ignoreCase = true) -> LanguageUtils.translatingLabel(bottomLang)
-        else -> bottomHistoryText ?: LanguageUtils.promptLabel(bottomLang)
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
         // TOP CARD: Rotated 180° for the person sitting across from you
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-            shape = RoundedCornerShape(16.dp),
+        FaceToFaceCard(
+            language = topLang,
+            cardColor = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            buttonColor = MaterialTheme.colorScheme.secondary,
+            history = history,
+            historyIndex = safeTopIndex,
+            onHistoryIndexChanged = { topHistoryIndex = it },
+            liveText = topLiveText,
+            isThisCardSpeaking = isRunning && activeSourceLang.equals(topLang, ignoreCase = true),
+            isOtherCardSpeaking = hasActiveSpeech && activeSourceLang.equals(bottomLang, ignoreCase = true),
+            onStartStopSpeak = onStartSpeakTop,
+            onReplay = handleReplayFromTop,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .graphicsLayer { rotationZ = 180f }
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.SpaceBetween,
-            ) {
-                // Header Row (Top of rotated card)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        LanguageUtils.displayName(topLang).uppercase(),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.7f),
-                    )
-                    val canSpeakTop = topDisplayText.isNotBlank() &&
-                            topDisplayText != LanguageUtils.promptLabel(topLang) &&
-                            topDisplayText != LanguageUtils.translatingLabel(topLang) &&
-                            topDisplayText != "Speak to begin…" &&
-                            topDisplayText != "Translating…"
-                    if (canSpeakTop) {
-                        IconButton(
-                            onClick = { onSpeakTop(topDisplayText) },
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.VolumeUp,
-                                contentDescription = "Play voice",
-                                tint = MaterialTheme.colorScheme.onSecondaryContainer
-                            )
-                        }
-                    }
-                }
-
-                // Spoken/Translated text
-                Text(
-                    text = topDisplayText,
-                    style = MaterialTheme.typography.headlineMedium.copy(fontSize = 24.sp),
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    textAlign = TextAlign.Start,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false)
-                        .padding(vertical = 8.dp),
-                )
-
-                // Upside-down action button at the bottom of the top card
-                val isTopSpeaking = isRunning && activeSourceLang.equals(topLang, ignoreCase = true)
-                Button(
-                    onClick = onStartSpeakTop,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isTopSpeaking) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary
-                    )
-                ) {
-                    Icon(
-                        if (isTopSpeaking) Icons.Default.Stop else Icons.Default.Mic,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        if (isTopSpeaking) LanguageUtils.stopLabel(topLang) else LanguageUtils.speakLabel(topLang),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-            }
-        }
+                .graphicsLayer { rotationZ = 180f },
+        )
 
         // Center Split Divider & Direction Swap
         Row(
@@ -894,93 +842,224 @@ private fun FaceToFaceModeContent(
         }
 
         // BOTTOM CARD: Your perspective (0° rotation)
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-            shape = RoundedCornerShape(16.dp),
+        FaceToFaceCard(
+            language = bottomLang,
+            cardColor = MaterialTheme.colorScheme.surfaceVariant,
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            buttonColor = MaterialTheme.colorScheme.primary,
+            history = history,
+            historyIndex = safeBottomIndex,
+            onHistoryIndexChanged = { bottomHistoryIndex = it },
+            liveText = bottomLiveText,
+            isThisCardSpeaking = isRunning && activeSourceLang.equals(bottomLang, ignoreCase = true),
+            isOtherCardSpeaking = hasActiveSpeech && activeSourceLang.equals(topLang, ignoreCase = true),
+            onStartStopSpeak = onStartSpeakBottom,
+            onReplay = handleReplayFromBottom,
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth()
+                .fillMaxWidth(),
+        )
+
+        Spacer(modifier = Modifier.height(8.dp))
+    }
+}
+
+@Composable
+private fun FaceToFaceCard(
+    language: String,
+    cardColor: Color,
+    contentColor: Color,
+    buttonColor: Color,
+    history: List<TranslationHistoryEntry>,
+    historyIndex: Int?,
+    onHistoryIndexChanged: (Int?) -> Unit,
+    liveText: String?,
+    isThisCardSpeaking: Boolean,
+    isOtherCardSpeaking: Boolean,
+    onStartStopSpeak: () -> Unit,
+    onReplay: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val selectedEntry = historyIndex?.let { history.getOrNull(it) } ?: history.lastOrNull()
+    val historyText = selectedEntry?.let { entry ->
+        if (entry.sourceLanguage.equals(language, ignoreCase = true)) entry.sourceText else entry.translatedText
+    }
+
+    val displayText = when {
+        liveText != null && historyIndex == null -> liveText
+        isOtherCardSpeaking && historyIndex == null -> LanguageUtils.translatingLabel(language)
+        else -> historyText ?: LanguageUtils.promptLabel(language)
+    }
+
+    val canReplay = selectedEntry != null &&
+        displayText.isNotBlank() &&
+        displayText != LanguageUtils.promptLabel(language) &&
+        displayText != LanguageUtils.translatingLabel(language) &&
+        displayText != "Speak to begin…" &&
+        displayText != "Translating…"
+
+    var dragOffset by remember { mutableFloatStateOf(0f) }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = cardColor),
+        shape = RoundedCornerShape(16.dp),
+        modifier = modifier
+            .pointerInput(history.size, historyIndex) {
+                detectHorizontalDragGestures(
+                    onDragEnd = {
+                        if (history.isNotEmpty()) {
+                            val currentIndex = historyIndex ?: (history.size - 1)
+                            if (dragOffset > 40f) {
+                                // Drag right: go back to older turn
+                                onHistoryIndexChanged((currentIndex - 1).coerceAtLeast(0))
+                            } else if (dragOffset < -40f) {
+                                // Drag left: advance to newer turn
+                                if (currentIndex >= history.size - 1) {
+                                    onHistoryIndexChanged(null)
+                                } else {
+                                    onHistoryIndexChanged(currentIndex + 1)
+                                }
+                            }
+                        }
+                        dragOffset = 0f
+                    },
+                    onHorizontalDrag = { _, dragAmount ->
+                        dragOffset += dragAmount
+                    }
+                )
+            }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.SpaceBetween,
+            // Header Row: Language label, history turn navigator (‹ 2/5 ›), Replay/Speaker button
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                // Header Row (Top of bottom card)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        LanguageUtils.displayName(bottomLang).uppercase(),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                    )
-                    val canSpeakBottom = bottomDisplayText.isNotBlank() &&
-                            bottomDisplayText != LanguageUtils.promptLabel(bottomLang) &&
-                            bottomDisplayText != LanguageUtils.translatingLabel(bottomLang) &&
-                            bottomDisplayText != "Press below to speak…" &&
-                            bottomDisplayText != "Speak to begin…" &&
-                            bottomDisplayText != "Translating…"
-                    if (canSpeakBottom) {
+                Text(
+                    LanguageUtils.displayName(language).uppercase(),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = contentColor.copy(alpha = 0.7f),
+                )
+
+                // Conversation history pagination indicator and controls
+                if (history.isNotEmpty()) {
+                    val currentTurn = (historyIndex ?: (history.size - 1)) + 1
+                    val isLatest = historyIndex == null || historyIndex == history.size - 1
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
                         IconButton(
-                            onClick = { onSpeakBottom(bottomDisplayText) },
-                            modifier = Modifier.size(32.dp)
+                            onClick = {
+                                val current = historyIndex ?: (history.size - 1)
+                                onHistoryIndexChanged((current - 1).coerceAtLeast(0))
+                            },
+                            enabled = currentTurn > 1,
+                            modifier = Modifier.size(28.dp)
                         ) {
                             Icon(
-                                Icons.AutoMirrored.Filled.VolumeUp,
-                                contentDescription = "Play voice",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Older turn",
+                                tint = if (currentTurn > 1) contentColor else contentColor.copy(alpha = 0.3f),
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+
+                        Text(
+                            text = if (isLatest && history.size > 1) "$currentTurn/${history.size} (Latest)" else "$currentTurn/${history.size}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = contentColor.copy(alpha = 0.8f),
+                            fontWeight = FontWeight.SemiBold,
+                        )
+
+                        IconButton(
+                            onClick = {
+                                val current = historyIndex ?: (history.size - 1)
+                                if (current >= history.size - 1) {
+                                    onHistoryIndexChanged(null)
+                                } else {
+                                    onHistoryIndexChanged(current + 1)
+                                }
+                            },
+                            enabled = !isLatest,
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowForward,
+                                contentDescription = "Newer turn",
+                                tint = if (!isLatest) contentColor else contentColor.copy(alpha = 0.3f),
+                                modifier = Modifier.size(16.dp),
                             )
                         }
                     }
                 }
 
-                // Spoken/Translated text
-                Text(
-                    text = bottomDisplayText,
-                    style = MaterialTheme.typography.headlineMedium.copy(fontSize = 24.sp),
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Start,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false)
-                        .padding(vertical = 8.dp),
-                )
-
-                // Action button at the bottom of the bottom card
-                val isBottomSpeaking = isRunning && activeSourceLang.equals(bottomLang, ignoreCase = true)
-                Button(
-                    onClick = onStartSpeakBottom,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isBottomSpeaking) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-                    )
+                // Replay Button: Speaks translation to other person and updates other person's screen
+                IconButton(
+                    onClick = onReplay,
+                    enabled = canReplay,
+                    modifier = Modifier.size(32.dp)
                 ) {
                     Icon(
-                        if (isBottomSpeaking) Icons.Default.Stop else Icons.Default.Mic,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        if (isBottomSpeaking) LanguageUtils.stopLabel(bottomLang) else LanguageUtils.speakLabel(bottomLang),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
+                        Icons.AutoMirrored.Filled.VolumeUp,
+                        contentDescription = "Replay translation to other speaker",
+                        tint = if (canReplay) contentColor else contentColor.copy(alpha = 0.3f),
                     )
                 }
             }
-        }
 
-        Spacer(modifier = Modifier.height(8.dp))
+            // Spoken / Translated text with smooth AnimatedContent transition
+            AnimatedContent(
+                targetState = displayText,
+                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                label = "faceToFaceText",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .padding(vertical = 8.dp)
+            ) { targetText ->
+                Text(
+                    text = targetText,
+                    style = MaterialTheme.typography.headlineMedium.copy(fontSize = 24.sp),
+                    fontWeight = FontWeight.Bold,
+                    color = contentColor,
+                    textAlign = TextAlign.Start,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            // Action Button (Speak / Stop)
+            Button(
+                onClick = onStartStopSpeak,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (isThisCardSpeaking) MaterialTheme.colorScheme.error else buttonColor
+                )
+            ) {
+                Icon(
+                    if (isThisCardSpeaking) Icons.Default.Stop else Icons.Default.Mic,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    if (isThisCardSpeaking) LanguageUtils.stopLabel(language) else LanguageUtils.speakLabel(language),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
     }
 }
 

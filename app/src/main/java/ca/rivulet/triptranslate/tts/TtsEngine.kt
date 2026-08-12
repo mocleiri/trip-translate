@@ -201,6 +201,7 @@ class TtsEngine @Inject constructor(
             engine.voices?.filter { voice ->
                 val vLocale = voice.locale
                 isMatchingLocale(vLocale, locale) &&
+                    !voice.isNetworkConnectionRequired &&
                     (targetCountry.isEmpty() || vLocale.country.isEmpty() || vLocale.country.equals(targetCountry, ignoreCase = true)) &&
                     !voice.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
             }?.sortedBy { it.name } ?: emptyList()
@@ -218,18 +219,16 @@ class TtsEngine @Inject constructor(
                 voice.name.contains("_f", ignoreCase = true) || voice.name.contains("-female", ignoreCase = true) -> "Female"
                 else -> null
             }
-            val connection = if (voice.isNetworkConnectionRequired) "Online" else "Offline"
             val label = buildString {
                 append("Voice $voiceCounter")
                 if (gender != null) append(" ($gender)")
-                append(" • $connection")
             }
             voiceCounter++
             TtsVoiceInfo(
                 id = voice.name,
                 displayName = label,
                 locale = voice.locale.toLanguageTag(),
-                isNetwork = voice.isNetworkConnectionRequired,
+                isNetwork = false,
             )
         }
 
@@ -247,16 +246,18 @@ class TtsEngine @Inject constructor(
         }
         try {
             val targetVoice = engine.voices?.firstOrNull { voice ->
-                voice.name == voiceName && (
-                    expectedLocale == null || isMatchingLocale(voice.locale, expectedLocale)
-                )
+                voice.name == voiceName &&
+                    !voice.isNetworkConnectionRequired &&
+                    (expectedLocale == null || isMatchingLocale(voice.locale, expectedLocale))
             }
             if (targetVoice != null) {
                 engine.voice = targetVoice
-                Log.i(TAG, "Selected TTS voice: ${targetVoice.name} (${targetVoice.locale})")
+                Log.i(TAG, "Selected offline TTS voice: ${targetVoice.name} (${targetVoice.locale})")
             } else {
-                Log.w(TAG, "TTS voice '$voiceName' not found or does not match locale $expectedLocale; falling back to default")
-                expectedLocale?.let { applyLocale(it) }
+                Log.w(TAG, "Offline TTS voice '$voiceName' not found or does not match locale $expectedLocale; falling back to default")
+                // Pass an explicit blank voice so applyLocale does not pick up
+                // currentVoiceName and recursively retry this unavailable voice.
+                expectedLocale?.let { applyLocale(it, voiceName = "") }
             }
         } catch (e: Exception) {
             Log.w(TAG, "Could not set TTS voice: $voiceName", e)

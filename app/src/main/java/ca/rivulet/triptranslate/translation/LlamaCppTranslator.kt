@@ -46,11 +46,12 @@ class LlamaCppTranslator @Inject constructor(
                 // Speech segments are short sentences. A bounded response keeps
                 // a missed end-of-generation token from blocking the queue for
                 // 256 tokens (over 40 seconds on-device).
+                val hasNewline = text.contains('\n')
                 val raw = if (onToken != null) {
                     val accumulated = StringBuilder()
                     engine.generateWithCachedPrefixStream(prompt.prefix, prompt.suffix, MAX_TRANSLATION_TOKENS) { piece ->
                         accumulated.append(piece)
-                        val sanitized = cleanTranslationOutput(accumulated.toString())
+                        val sanitized = cleanTranslationOutput(accumulated.toString(), hasNewline)
                         if (sanitized.isNotBlank()) {
                             onToken(sanitized)
                         }
@@ -58,7 +59,7 @@ class LlamaCppTranslator @Inject constructor(
                 } else {
                     engine.generateWithCachedPrefix(prompt.prefix, prompt.suffix, MAX_TRANSLATION_TOKENS)
                 }
-                cleanTranslationOutput(raw)
+                cleanTranslationOutput(raw, hasNewline)
                     .also { check(it.isNotBlank()) { "llama.cpp returned an empty translation" } }
             }
         }
@@ -111,7 +112,7 @@ class LlamaCppTranslator @Inject constructor(
         else -> error("Unsupported language: $language")
     }
 
-    private fun cleanTranslationOutput(raw: String): String {
+    private fun cleanTranslationOutput(raw: String, preserveNewlines: Boolean = false): String {
         var text = raw.trim()
         for (tag in listOf(HY_BEGIN, HY_USER, HY_ASSISTANT, "<｜", "<\uFF5C", "<|")) {
             val idx = text.indexOf(tag)
@@ -119,11 +120,19 @@ class LlamaCppTranslator @Inject constructor(
                 text = text.substring(0, idx).trim()
             }
         }
-        val newlineIdx = text.indexOf('\n')
-        if (newlineIdx != -1) {
-            val firstLine = text.substring(0, newlineIdx).trim()
-            if (firstLine.isNotBlank()) {
-                text = firstLine
+        for (marker in listOf("\n\nExplanation:", "\n\nNote:", "\nExplanation:", "\nNote:", "\n\n翻译：", "\n翻译：")) {
+            val idx = text.indexOf(marker, ignoreCase = true)
+            if (idx != -1) {
+                text = text.substring(0, idx).trim()
+            }
+        }
+        if (!preserveNewlines) {
+            val newlineIdx = text.indexOf('\n')
+            if (newlineIdx != -1) {
+                val firstLine = text.substring(0, newlineIdx).trim()
+                if (firstLine.isNotBlank()) {
+                    text = firstLine
+                }
             }
         }
         return text
@@ -134,7 +143,7 @@ class LlamaCppTranslator @Inject constructor(
         const val HY_BEGIN = "<\uFF5Chy_begin\u2581of\u2581sentence\uFF5C>"
         const val HY_USER = "<\uFF5Chy_User\uFF5C>"
         const val HY_ASSISTANT = "<\uFF5Chy_Assistant\uFF5C>"
-        const val MAX_TRANSLATION_TOKENS = 32
+        const val MAX_TRANSLATION_TOKENS = 128
     }
 
     private data class PromptParts(val prefix: String, val suffix: String)
