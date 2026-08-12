@@ -35,6 +35,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -1362,7 +1364,13 @@ private fun ImageOcrReviewPanel(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
+        // A PDF page plus its OCR controls can exceed the available height on phones.
+        // Keep the action row reachable instead of letting it be clipped at the bottom.
+        Column(
+            modifier = Modifier
+                .padding(12.dp)
+                .verticalScroll(rememberScrollState()),
+        ) {
             val sourceDisplayName = LanguageUtils.displayName(review.sourceLanguage)
             val targetDisplayName = LanguageUtils.displayName(review.targetLanguage)
 
@@ -1451,7 +1459,7 @@ private fun ImageOcrReviewPanel(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(aspectRatio)
-                    .heightIn(max = 340.dp)
+                    .heightIn(max = 240.dp)
                     .clipToBounds()
                     .pointerInput(cropMode, review.candidates, scale, pan) {
                         if (!cropMode) {
