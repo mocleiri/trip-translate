@@ -51,7 +51,33 @@ class TtsEngine @Inject constructor(
          */
         private val SENTENCE_SPLIT_REGEX =
             Regex("""(?<=[.!?])\s+""")
+
+        fun isMatchingLocale(voiceLocale: Locale, targetLocale: Locale): Boolean {
+            val vl = voiceLocale.language.lowercase()
+            val tl = targetLocale.language.lowercase()
+            if (vl == tl) return true
+
+            val isVlChinese = vl == "zh" || vl == "cmn" ||
+                    voiceLocale.toLanguageTag().lowercase().startsWith("zh") ||
+                    voiceLocale.toLanguageTag().lowercase().startsWith("cmn")
+            val isTlChinese = tl == "zh" || tl == "cmn" ||
+                    targetLocale.toLanguageTag().lowercase().startsWith("zh") ||
+                    targetLocale.toLanguageTag().lowercase().startsWith("cmn")
+            if (isVlChinese && isTlChinese) return true
+
+            val isVlEnglish = vl == "en" || voiceLocale.toLanguageTag().lowercase().startsWith("en")
+            val isTlEnglish = tl == "en" || targetLocale.toLanguageTag().lowercase().startsWith("en")
+            if (isVlEnglish && isTlEnglish) return true
+
+            return false
+        }
     }
+
+    data class QueuedUtterance(
+        val text: String,
+        val locale: Locale? = null,
+        val voiceName: String? = null,
+    )
 
     private val _isSpeaking = MutableStateFlow(false)
     val isSpeaking: StateFlow<Boolean> = _isSpeaking.asStateFlow()
@@ -73,7 +99,7 @@ class TtsEngine @Inject constructor(
      * Unlimited channel: all segments are queued and spoken in order.
      * Nothing is dropped — every translated segment will be read aloud.
      */
-    private val speechQueue = Channel<String>(Channel.UNLIMITED)
+    private val speechQueue = Channel<QueuedUtterance>(Channel.UNLIMITED)
     private var queueScope: CoroutineScope? = null
 
     fun initialize(locale: Locale = Locale.US, onReady: (() -> Unit)? = null) {
@@ -134,11 +160,11 @@ class TtsEngine @Inject constructor(
      * This allows Android TTS to begin speaking the first sentence
      * while synthesizing subsequent ones, reducing perceived latency.
      */
-    fun speak(text: String) {
+    fun speak(text: String, locale: Locale? = null, voiceName: String? = null) {
         if (text.isBlank()) return
         val sentences = splitIntoSentences(text)
         for (sentence in sentences) {
-            speechQueue.trySend(sentence)
+            speechQueue.trySend(QueuedUtterance(text = sentence, locale = locale, voiceName = voiceName))
         }
     }
 
@@ -167,7 +193,6 @@ class TtsEngine @Inject constructor(
     )
 
     fun getAvailableVoices(locale: Locale): List<TtsVoiceInfo> {
-        val targetLang = locale.language.lowercase()
         val targetCountry = locale.country.lowercase()
         val systemDefault = TtsVoiceInfo(id = "", displayName = "System Default", locale = locale.toLanguageTag())
 
@@ -175,7 +200,7 @@ class TtsEngine @Inject constructor(
         val matchedVoices = try {
             engine.voices?.filter { voice ->
                 val vLocale = voice.locale
-                vLocale.language.equals(targetLang, ignoreCase = true) &&
+                isMatchingLocale(vLocale, locale) &&
                     (targetCountry.isEmpty() || vLocale.country.isEmpty() || vLocale.country.equals(targetCountry, ignoreCase = true)) &&
                     !voice.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
             }?.sortedBy { it.name } ?: emptyList()
@@ -213,29 +238,44 @@ class TtsEngine @Inject constructor(
 
     private var currentVoiceName: String = ""
 
-    fun setVoiceByName(voiceName: String) {
+    fun setVoiceByName(voiceName: String, expectedLocale: Locale? = null) {
         currentVoiceName = voiceName
         val engine = tts ?: return
         if (voiceName.isBlank()) {
+            expectedLocale?.let { applyLocale(it) }
             return
         }
         try {
-            val targetVoice = engine.voices?.firstOrNull { it.name == voiceName }
+            val targetVoice = engine.voices?.firstOrNull { voice ->
+                voice.name == voiceName && (
+                    expectedLocale == null || isMatchingLocale(voice.locale, expectedLocale)
+                )
+            }
             if (targetVoice != null) {
                 engine.voice = targetVoice
-                Log.i(TAG, "Selected TTS voice: ${targetVoice.name}")
+                Log.i(TAG, "Selected TTS voice: ${targetVoice.name} (${targetVoice.locale})")
+            } else {
+                Log.w(TAG, "TTS voice '$voiceName' not found or does not match locale $expectedLocale; falling back to default")
+                expectedLocale?.let { applyLocale(it) }
             }
         } catch (e: Exception) {
             Log.w(TAG, "Could not set TTS voice: $voiceName", e)
         }
     }
 
-    fun preview(text: String, voiceName: String, rate: Float, pitch: Float, volume: Float) {
+    fun preview(
+        text: String,
+        locale: Locale = Locale.US,
+        voiceName: String = "",
+        rate: Float = 1.0f,
+        pitch: Float = 1.0f,
+        volume: Float = 1.0f,
+    ) {
         setSpeechRate(rate)
         setPitch(pitch)
         setVolume(volume)
-        setVoiceByName(voiceName)
-        speak(text)
+        applyLocale(locale, voiceName)
+        speak(text, locale = locale, voiceName = voiceName)
     }
 
     fun setVolume(vol: Float) {
@@ -257,7 +297,7 @@ class TtsEngine @Inject constructor(
         _isInitialized.value = false
     }
 
-    private fun applyLocale(locale: Locale) {
+    fun applyLocale(locale: Locale, voiceName: String? = null) {
         val result = tts?.setLanguage(locale)
         if (result == TextToSpeech.LANG_MISSING_DATA ||
             result == TextToSpeech.LANG_NOT_SUPPORTED
@@ -270,8 +310,9 @@ class TtsEngine @Inject constructor(
                 Log.e(TAG, "English TTS language is not available")
             }
         }
-        if (currentVoiceName.isNotBlank()) {
-            setVoiceByName(currentVoiceName)
+        val voiceToApply = voiceName ?: currentVoiceName
+        if (voiceToApply.isNotBlank()) {
+            setVoiceByName(voiceToApply, locale)
         }
     }
 
@@ -312,11 +353,11 @@ class TtsEngine @Inject constructor(
         queueScope = scope
 
         scope.launch {
-            for (text in speechQueue) {
+            for (utterance in speechQueue) {
                 requestAudioFocus()
                 _isSpeaking.value = true
                 try {
-                    speakAndWait(text)
+                    speakAndWait(utterance)
                 } finally {
                     if (speechQueue.isEmpty) {
                         _isSpeaking.value = false
@@ -327,14 +368,17 @@ class TtsEngine @Inject constructor(
         }
     }
 
-    private suspend fun speakAndWait(text: String) {
+    private suspend fun speakAndWait(utterance: QueuedUtterance) {
         val engine = tts ?: return
         val id = "utterance_${utteranceId.getAndIncrement()}"
         val deferred = CompletableDeferred<Unit>()
         currentDeferred = deferred
 
-        // Ensure voice is applied if specified
-        if (currentVoiceName.isNotBlank()) {
+        if (utterance.locale != null) {
+            applyLocale(utterance.locale, utterance.voiceName)
+        } else if (utterance.voiceName != null) {
+            setVoiceByName(utterance.voiceName)
+        } else if (currentVoiceName.isNotBlank()) {
             setVoiceByName(currentVoiceName)
         }
 
@@ -342,7 +386,7 @@ class TtsEngine @Inject constructor(
         val params = Bundle().apply {
             putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, volume)
         }
-        engine.speak(text, TextToSpeech.QUEUE_ADD, params, id)
+        engine.speak(utterance.text, TextToSpeech.QUEUE_ADD, params, id)
 
         withTimeoutOrNull(UTTERANCE_TIMEOUT_MS.milliseconds) {
             deferred.await()

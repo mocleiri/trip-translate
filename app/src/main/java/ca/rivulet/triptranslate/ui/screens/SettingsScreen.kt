@@ -67,7 +67,8 @@ fun SettingsScreen(
     onBack: () -> Unit,
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val availableVoices by viewModel.availableVoices.collectAsStateWithLifecycle()
+    val availableVoicesEn by viewModel.availableVoicesEn.collectAsStateWithLifecycle()
+    val availableVoicesZh by viewModel.availableVoicesZh.collectAsStateWithLifecycle()
 
     Scaffold(
         topBar = {
@@ -119,11 +120,21 @@ fun SettingsScreen(
             SectionHeader(stringResource(R.string.section_tts))
 
             VoiceSelector(
-                label = stringResource(R.string.label_tts_voice),
-                selectedVoice = settings.ttsVoice,
-                voices = availableVoices,
-                onSelect = { viewModel.updateTtsVoice(it) },
-                onPreview = { viewModel.previewTtsVoice() },
+                label = stringResource(R.string.label_tts_voice_en),
+                selectedVoice = settings.ttsVoiceFor("en"),
+                voices = availableVoicesEn,
+                onSelect = { viewModel.updateTtsVoiceEn(it) },
+                onPreview = { viewModel.previewVoice("en") },
+            )
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            VoiceSelector(
+                label = stringResource(R.string.label_tts_voice_zh),
+                selectedVoice = settings.ttsVoiceFor("zh"),
+                voices = availableVoicesZh,
+                onSelect = { viewModel.updateTtsVoiceZh(it) },
+                onPreview = { viewModel.previewVoice("zh") },
             )
 
             Spacer(modifier = Modifier.height(4.dp))
@@ -148,20 +159,6 @@ fun SettingsScreen(
                 valueRange = 0.1f..1.0f,
                 onValueChange = { viewModel.updateTtsVolume(it) }
             )
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            FilledTonalButton(
-                onClick = { viewModel.previewTtsVoice() },
-                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-            ) {
-                Icon(
-                    Icons.AutoMirrored.Filled.VolumeUp,
-                    contentDescription = null,
-                    modifier = Modifier.padding(end = 8.dp),
-                )
-                Text("Play voice sample")
-            }
 
             Spacer(modifier = Modifier.height(8.dp))
 

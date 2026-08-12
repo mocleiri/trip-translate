@@ -84,4 +84,42 @@ class AppSettingsTest {
         val custom = settings.copy(ttsVoice = "zh-cn-x-cce-local")
         assertEquals("zh-cn-x-cce-local", custom.ttsVoice)
     }
+
+    @Test
+    fun `default per-language voices are empty and custom values are preserved`() {
+        val settings = AppSettings()
+        assertEquals("", settings.ttsVoiceEn)
+        assertEquals("", settings.ttsVoiceZh)
+
+        val custom = settings.copy(
+            ttsVoiceEn = "en-us-x-sfg-local",
+            ttsVoiceZh = "cmn-cn-x-ccc-local"
+        )
+        assertEquals("en-us-x-sfg-local", custom.ttsVoiceEn)
+        assertEquals("cmn-cn-x-ccc-local", custom.ttsVoiceZh)
+    }
+
+    @Test
+    fun `ttsVoiceFor returns corresponding language voice`() {
+        val settings = AppSettings(
+            ttsVoiceEn = "en-us-voice-1",
+            ttsVoiceZh = "zh-cn-voice-2"
+        )
+        assertEquals("en-us-voice-1", settings.ttsVoiceFor("en"))
+        assertEquals("en-us-voice-1", settings.ttsVoiceFor("en-US"))
+        assertEquals("zh-cn-voice-2", settings.ttsVoiceFor("zh"))
+        assertEquals("zh-cn-voice-2", settings.ttsVoiceFor("zh-CN"))
+        assertEquals("zh-cn-voice-2", settings.ttsVoiceFor("cmn-Hans-CN"))
+    }
+
+    @Test
+    fun `ttsVoiceFor falls back to legacy voice if matching language`() {
+        val settingsEn = AppSettings(ttsVoice = "en-us-legacy")
+        assertEquals("en-us-legacy", settingsEn.ttsVoiceFor("en"))
+        assertEquals("", settingsEn.ttsVoiceFor("zh"))
+
+        val settingsZh = AppSettings(ttsVoice = "cmn-hans-legacy")
+        assertEquals("cmn-hans-legacy", settingsZh.ttsVoiceFor("zh"))
+        assertEquals("", settingsZh.ttsVoiceFor("en"))
+    }
 }

@@ -359,5 +359,36 @@ class LanguagePipelineTest {
         assertEquals("ja", ttsLocale.language)
     }
 
+    @Test
+    fun `TtsEngine isMatchingLocale matches English and Chinese locales properly`() {
+        assertTrue(ca.rivulet.triptranslate.tts.TtsEngine.isMatchingLocale(Locale.US, Locale.ENGLISH))
+        assertTrue(ca.rivulet.triptranslate.tts.TtsEngine.isMatchingLocale(Locale.UK, Locale.forLanguageTag("en-US")))
+        assertTrue(ca.rivulet.triptranslate.tts.TtsEngine.isMatchingLocale(Locale.CHINESE, Locale.forLanguageTag("zh-CN")))
+        assertTrue(ca.rivulet.triptranslate.tts.TtsEngine.isMatchingLocale(Locale.forLanguageTag("cmn-Hans-CN"), Locale.forLanguageTag("zh-CN")))
+        assertTrue(ca.rivulet.triptranslate.tts.TtsEngine.isMatchingLocale(Locale.forLanguageTag("zh-CN"), Locale.forLanguageTag("cmn-CN")))
+
+        org.junit.Assert.assertFalse(ca.rivulet.triptranslate.tts.TtsEngine.isMatchingLocale(Locale.US, Locale.CHINESE))
+        org.junit.Assert.assertFalse(ca.rivulet.triptranslate.tts.TtsEngine.isMatchingLocale(Locale.forLanguageTag("cmn-Hans-CN"), Locale.US))
+    }
+
+    @Test
+    fun `pipeline selects correct voice for target language in both directions`() {
+        val settingsEnToZh = AppSettings(
+            sourceLanguage = "en",
+            targetLanguage = "zh",
+            ttsVoiceEn = "en-us-voice-id",
+            ttsVoiceZh = "cmn-hans-voice-id"
+        )
+        assertEquals("cmn-hans-voice-id", settingsEnToZh.ttsVoiceFor(settingsEnToZh.targetLanguage))
+
+        val settingsZhToEn = AppSettings(
+            sourceLanguage = "zh",
+            targetLanguage = "en",
+            ttsVoiceEn = "en-us-voice-id",
+            ttsVoiceZh = "cmn-hans-voice-id"
+        )
+        assertEquals("en-us-voice-id", settingsZhToEn.ttsVoiceFor(settingsZhToEn.targetLanguage))
+    }
+
     // endregion
 }

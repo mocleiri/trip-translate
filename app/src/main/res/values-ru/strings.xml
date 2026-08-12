@@ -31,6 +31,13 @@
     <string name="label_target_language">Целевой язык</string>
     <string name="section_offline_translation">Офлайн-перевод</string>
     <string name="section_tts">Синтез речи</string>
+    <string name="label_tts_voice">Голос</string>
+    <string name="label_tts_voice_en">Голос (английский)</string>
+    <string name="label_tts_voice_zh">Голос (китайский)</string>
+    <string name="tts_voice_default">Системный по умолчанию</string>
+    <string name="action_preview_voice">Прослушать голос</string>
+    <string name="action_preview_en_voice">Прослушать английский голос</string>
+    <string name="action_preview_zh_voice">Прослушать китайский голос</string>
     <string name="label_speech_speed">Скорость речи</string>
     <string name="label_pitch">Тон</string>
     <string name="label_auto_speak">Автоозвучивание переводов</string>

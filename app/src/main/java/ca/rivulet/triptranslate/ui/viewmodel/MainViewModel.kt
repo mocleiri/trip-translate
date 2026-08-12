@@ -174,14 +174,16 @@ class MainViewModel @Inject constructor(
                 }
             }
 
-            val ttsLocale = Locale.forLanguageTag(currentSettings.targetLanguage)
+            val tgtLang = currentSettings.targetLanguage
+            val ttsLocale = Locale.forLanguageTag(tgtLang)
+            val initialVoice = currentSettings.ttsVoiceFor(tgtLang)
             if (!ttsEngine.isInitialized.value) {
                 Log.i(TAG, "Pre-initializing TTS for locale: $ttsLocale")
                 ttsEngine.initialize(ttsLocale) {
-                    ttsEngine.setVoiceByName(currentSettings.ttsVoice)
+                    ttsEngine.setVoiceByName(initialVoice, ttsLocale)
                 }
             } else {
-                ttsEngine.setVoiceByName(currentSettings.ttsVoice)
+                ttsEngine.setVoiceByName(initialVoice, ttsLocale)
             }
 
             try {
@@ -436,7 +438,11 @@ class MainViewModel @Inject constructor(
                             line, translated, srcLang, tgtLang,
                         )
                         val currentSettings = settingsRepository.settings.first()
-                        if (currentSettings.autoSpeak) ttsEngine.speak(translated)
+                        if (currentSettings.autoSpeak) {
+                            val tgtLocale = Locale.forLanguageTag(tgtLang)
+                            val voice = currentSettings.ttsVoiceFor(tgtLang)
+                            ttsEngine.speak(translated, locale = tgtLocale, voiceName = voice)
+                        }
                     }.onFailure { error ->
                         Log.e(TAG, "Image translation failed", error)
                         translationUiState.setError("Translation failed: ${error.message}")
@@ -551,14 +557,13 @@ class MainViewModel @Inject constructor(
 
         val current = settings.value
         val targetLocale = Locale.forLanguageTag(entry.targetLanguage)
+        val voice = current.ttsVoiceFor(entry.targetLanguage)
         ttsEngine.initialize(targetLocale) {
             ttsEngine.setSpeechRate(current.ttsSpeed)
             ttsEngine.setPitch(current.ttsPitch)
             ttsEngine.setVolume(current.ttsVolume)
-            if (entry.targetLanguage.equals(current.targetLanguage, ignoreCase = true)) {
-                ttsEngine.setVoiceByName(current.ttsVoice)
-            }
-            ttsEngine.speak(entry.translatedText)
+            ttsEngine.setVoiceByName(voice, targetLocale)
+            ttsEngine.speak(entry.translatedText, locale = targetLocale, voiceName = voice)
         }
     }
 
@@ -612,14 +617,13 @@ class MainViewModel @Inject constructor(
 
         val current = settings.value
         val targetLocale = Locale.forLanguageTag(languageTag)
+        val voice = current.ttsVoiceFor(languageTag)
         ttsEngine.initialize(targetLocale) {
             ttsEngine.setSpeechRate(current.ttsSpeed)
             ttsEngine.setPitch(current.ttsPitch)
             ttsEngine.setVolume(current.ttsVolume)
-            if (languageTag.equals(current.targetLanguage, ignoreCase = true)) {
-                ttsEngine.setVoiceByName(current.ttsVoice)
-            }
-            ttsEngine.speak(text)
+            ttsEngine.setVoiceByName(voice, targetLocale)
+            ttsEngine.speak(text, locale = targetLocale, voiceName = voice)
         }
     }
 

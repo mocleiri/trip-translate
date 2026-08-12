@@ -24,6 +24,38 @@ class SettingsViewModel @Inject constructor(
     val settings: StateFlow<AppSettings> = settingsRepository.settings
         .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
 
+    val availableVoicesEn: StateFlow<List<TtsEngine.TtsVoiceInfo>> = combine(
+        settings,
+        ttsEngine.isInitialized
+    ) { _, isInitialized ->
+        val locale = Locale.US
+        if (isInitialized) {
+            ttsEngine.getAvailableVoices(locale)
+        } else {
+            listOf(TtsEngine.TtsVoiceInfo(id = "", displayName = "System Default", locale = "en-US"))
+        }
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        listOf(TtsEngine.TtsVoiceInfo(id = "", displayName = "System Default", locale = "en-US"))
+    )
+
+    val availableVoicesZh: StateFlow<List<TtsEngine.TtsVoiceInfo>> = combine(
+        settings,
+        ttsEngine.isInitialized
+    ) { _, isInitialized ->
+        val locale = Locale.forLanguageTag("zh-CN")
+        if (isInitialized) {
+            ttsEngine.getAvailableVoices(locale)
+        } else {
+            listOf(TtsEngine.TtsVoiceInfo(id = "", displayName = "System Default", locale = "zh-CN"))
+        }
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        listOf(TtsEngine.TtsVoiceInfo(id = "", displayName = "System Default", locale = "zh-CN"))
+    )
+
     val availableVoices: StateFlow<List<TtsEngine.TtsVoiceInfo>> = combine(
         settings,
         ttsEngine.isInitialized
@@ -42,29 +74,49 @@ class SettingsViewModel @Inject constructor(
 
     fun updateTtsVoice(voice: String) {
         viewModelScope.launch {
-            settingsRepository.updateTtsVoice(voice)
-            ttsEngine.setVoiceByName(voice)
+            val targetLang = settings.value.targetLanguage
+            settingsRepository.updateTtsVoiceForLanguage(targetLang, voice)
+            val locale = Locale.forLanguageTag(targetLang)
+            ttsEngine.setVoiceByName(voice, locale)
+        }
+    }
+
+    fun updateTtsVoiceEn(voice: String) {
+        viewModelScope.launch {
+            settingsRepository.updateTtsVoiceEn(voice)
+            ttsEngine.setVoiceByName(voice, Locale.US)
+        }
+    }
+
+    fun updateTtsVoiceZh(voice: String) {
+        viewModelScope.launch {
+            settingsRepository.updateTtsVoiceZh(voice)
+            ttsEngine.setVoiceByName(voice, Locale.forLanguageTag("zh-CN"))
         }
     }
 
     fun previewTtsVoice(customSample: String? = null) {
         val current = settings.value
-        val locale = Locale.forLanguageTag(current.targetLanguage)
-        val sampleText = customSample ?: when (current.targetLanguage.lowercase()) {
-            "zh", "zh-cn", "zh-tw", "zh-hans", "zh-hant" -> "你好，这是中文语音测试。"
-            "ru" -> "Привет, это образец синтеза речи."
-            "es" -> "Hola, esta es una prueba de voz."
-            "fr" -> "Bonjour, ceci est un test vocal."
-            "de" -> "Hallo, dies ist ein Sprachtest."
-            "ja" -> "こんにちは、これは音声テストです。"
-            "ko" -> "안녕하세요, 음성 테스트입니다."
-            else -> "Hello, this is a test of the speech synthesis voice."
+        previewVoice(current.targetLanguage, customSample)
+    }
+
+    fun previewVoice(language: String, customSample: String? = null) {
+        val current = settings.value
+        val isZh = language.startsWith("zh", ignoreCase = true) || language.startsWith("cmn", ignoreCase = true)
+        val locale = if (isZh) Locale.forLanguageTag("zh-CN") else Locale.US
+        val voiceName = current.ttsVoiceFor(if (isZh) "zh" else "en")
+        val sampleText = customSample ?: if (isZh) {
+            "你好，这是中文语音测试。"
+        } else {
+            "Hello, this is a test of the English speech synthesis voice."
         }
+
         if (!ttsEngine.isInitialized.value) {
             ttsEngine.initialize(locale) {
                 ttsEngine.preview(
                     text = sampleText,
-                    voiceName = current.ttsVoice,
+                    locale = locale,
+                    voiceName = voiceName,
                     rate = current.ttsSpeed,
                     pitch = current.ttsPitch,
                     volume = current.ttsVolume,
@@ -73,7 +125,8 @@ class SettingsViewModel @Inject constructor(
         } else {
             ttsEngine.preview(
                 text = sampleText,
-                voiceName = current.ttsVoice,
+                locale = locale,
+                voiceName = voiceName,
                 rate = current.ttsSpeed,
                 pitch = current.ttsPitch,
                 volume = current.ttsVolume,

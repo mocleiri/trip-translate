@@ -27,6 +27,8 @@ data class AppSettings(
     /** TTS volume relative to system stream volume (0.0–1.0). */
     val ttsVolume: Float = 1.0f,
     val ttsVoice: String = "",
+    val ttsVoiceEn: String = "",
+    val ttsVoiceZh: String = "",
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val showOriginalText: Boolean = true,
     val showPartialText: Boolean = true,
@@ -38,7 +40,25 @@ data class AppSettings(
     val audioDiagnostics: Boolean = false,
     /** Custom output directory for diagnostic WAV files (empty = default). */
     val diagOutputDir: String = "",
-)
+) {
+    fun ttsVoiceFor(language: String): String {
+        val lang = language.lowercase()
+        return when {
+            lang == "zh" || lang.startsWith("zh-") || lang.startsWith("zh_") ||
+            lang == "cmn" || lang.startsWith("cmn-") || lang.startsWith("cmn_") -> {
+                if (ttsVoiceZh.isNotBlank()) ttsVoiceZh
+                else if (ttsVoice.isNotBlank() && (ttsVoice.contains("zh", ignoreCase = true) || ttsVoice.contains("cmn", ignoreCase = true))) ttsVoice
+                else ""
+            }
+            lang == "en" || lang.startsWith("en-") || lang.startsWith("en_") -> {
+                if (ttsVoiceEn.isNotBlank()) ttsVoiceEn
+                else if (ttsVoice.isNotBlank() && ttsVoice.contains("en", ignoreCase = true)) ttsVoice
+                else ""
+            }
+            else -> ttsVoice
+        }
+    }
+}
 
 @Singleton
 class SettingsRepository @Inject constructor(
@@ -52,6 +72,8 @@ class SettingsRepository @Inject constructor(
         private val KEY_TTS_PITCH = floatPreferencesKey("tts_pitch")
         private val KEY_TTS_VOLUME = floatPreferencesKey("tts_volume")
         private val KEY_TTS_VOICE = stringPreferencesKey("tts_voice")
+        private val KEY_TTS_VOICE_EN = stringPreferencesKey("tts_voice_en")
+        private val KEY_TTS_VOICE_ZH = stringPreferencesKey("tts_voice_zh")
         private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
         private val KEY_SHOW_ORIGINAL = booleanPreferencesKey("show_original_text")
         private val KEY_SHOW_PARTIAL = booleanPreferencesKey("show_partial_text")
@@ -63,6 +85,10 @@ class SettingsRepository @Inject constructor(
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { prefs ->
+        val legacyVoice = prefs[KEY_TTS_VOICE] ?: ""
+        val voiceEn = prefs[KEY_TTS_VOICE_EN] ?: if (legacyVoice.contains("en", ignoreCase = true)) legacyVoice else ""
+        val voiceZh = prefs[KEY_TTS_VOICE_ZH] ?: if (legacyVoice.contains("zh", ignoreCase = true) || legacyVoice.contains("cmn", ignoreCase = true)) legacyVoice else ""
+
         AppSettings(
             audioSource = prefs[KEY_AUDIO_SOURCE]?.let {
                 try { AudioCaptureManager.Source.valueOf(it) }
@@ -73,7 +99,9 @@ class SettingsRepository @Inject constructor(
             ttsSpeed = prefs[KEY_TTS_SPEED] ?: 1.0f,
             ttsPitch = prefs[KEY_TTS_PITCH] ?: 1.0f,
             ttsVolume = prefs[KEY_TTS_VOLUME] ?: 1.0f,
-            ttsVoice = prefs[KEY_TTS_VOICE] ?: "",
+            ttsVoice = legacyVoice,
+            ttsVoiceEn = voiceEn,
+            ttsVoiceZh = voiceZh,
             themeMode = prefs[KEY_THEME_MODE]?.let {
                 try { ThemeMode.valueOf(it) }
                 catch (_: Exception) { ThemeMode.SYSTEM }
@@ -114,6 +142,27 @@ class SettingsRepository @Inject constructor(
 
     suspend fun updateTtsVoice(voice: String) {
         context.dataStore.edit { it[KEY_TTS_VOICE] = voice }
+    }
+
+    suspend fun updateTtsVoiceEn(voice: String) {
+        context.dataStore.edit { it[KEY_TTS_VOICE_EN] = voice }
+    }
+
+    suspend fun updateTtsVoiceZh(voice: String) {
+        context.dataStore.edit { it[KEY_TTS_VOICE_ZH] = voice }
+    }
+
+    suspend fun updateTtsVoiceForLanguage(language: String, voice: String) {
+        val lang = language.lowercase()
+        if (lang == "zh" || lang.startsWith("zh-") || lang.startsWith("zh_") ||
+            lang == "cmn" || lang.startsWith("cmn-") || lang.startsWith("cmn_")
+        ) {
+            updateTtsVoiceZh(voice)
+        } else if (lang == "en" || lang.startsWith("en-") || lang.startsWith("en_")) {
+            updateTtsVoiceEn(voice)
+        } else {
+            updateTtsVoice(voice)
+        }
     }
 
     suspend fun updateThemeMode(mode: ThemeMode) {

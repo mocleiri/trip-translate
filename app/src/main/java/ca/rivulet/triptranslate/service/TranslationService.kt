@@ -162,11 +162,14 @@ class TranslationService : Service() {
 
                 // Initialize TTS
                 val ttsLocale = Locale.forLanguageTag(settings.targetLanguage)
-                ttsEngine.initialize(ttsLocale)
+                val initialVoice = settings.ttsVoiceFor(settings.targetLanguage)
+                ttsEngine.initialize(ttsLocale) {
+                    ttsEngine.setVoiceByName(initialVoice, ttsLocale)
+                }
                 ttsEngine.setSpeechRate(settings.ttsSpeed)
                 ttsEngine.setPitch(settings.ttsPitch)
                 ttsEngine.setVolume(settings.ttsVolume)
-                ttsEngine.setVoiceByName(settings.ttsVoice)
+                ttsEngine.setVoiceByName(initialVoice, ttsLocale)
                 ttsEngine.setDuckingEnabled(settings.duckAudio)
 
                 uiState.setRunning(true)
@@ -230,9 +233,12 @@ class TranslationService : Service() {
                         val contextSegment = lastTranslatedSegment
                         val startedAt = SystemClock.elapsedRealtime()
 
+                        val tgtLocale = Locale.forLanguageTag(tgtLang)
+                        val voiceForTgt = currentSettings.ttsVoiceFor(tgtLang)
+
                         val ttsEmitter = if (currentSettings.autoSpeak) {
                             ca.rivulet.triptranslate.tts.StreamingTtsEmitter { chunk ->
-                                ttsEngine.speak(chunk)
+                                ttsEngine.speak(chunk, locale = tgtLocale, voiceName = voiceForTgt)
                             }
                         } else null
 
