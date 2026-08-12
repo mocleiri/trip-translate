@@ -157,7 +157,7 @@ static bool decode_tokens(
 }
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_com_example_instantvoicetranslate_translation_LlamaCppEngine_nativeLoad(
+Java_ca_rivulet_triptranslate_translation_LlamaCppEngine_nativeLoad(
         JNIEnv * env, jobject, jstring path, jstring native_lib_dir, jint context_size,
         jint threads, jint prompt_threads) {
     llama_log_set(llama_android_log, nullptr);
@@ -213,7 +213,7 @@ Java_com_example_instantvoicetranslate_translation_LlamaCppEngine_nativeLoad(
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_com_example_instantvoicetranslate_translation_LlamaCppEngine_nativeGenerate(
+Java_ca_rivulet_triptranslate_translation_LlamaCppEngine_nativeGenerate(
         JNIEnv * env, jobject, jlong handle, jstring prompt, jint max_tokens) {
     auto * engine = reinterpret_cast<Engine *>(handle);
     if (!engine || !engine->model || !engine->context) return env->NewStringUTF("");
@@ -299,7 +299,7 @@ Java_com_example_instantvoicetranslate_translation_LlamaCppEngine_nativeGenerate
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_com_example_instantvoicetranslate_translation_LlamaCppEngine_nativeGenerateWithCachedPrefix(
+Java_ca_rivulet_triptranslate_translation_LlamaCppEngine_nativeGenerateWithCachedPrefix(
         JNIEnv * env, jobject, jlong handle, jstring prefix, jstring suffix, jint max_tokens) {
     auto * engine = reinterpret_cast<Engine *>(handle);
     if (!engine || !engine->model || !engine->context) return env->NewStringUTF("");
@@ -389,7 +389,7 @@ Java_com_example_instantvoicetranslate_translation_LlamaCppEngine_nativeGenerate
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_com_example_instantvoicetranslate_translation_LlamaCppEngine_nativeGenerateWithCachedPrefixStream(
+Java_ca_rivulet_triptranslate_translation_LlamaCppEngine_nativeGenerateWithCachedPrefixStream(
         JNIEnv * env, jobject, jlong handle, jstring prefix, jstring suffix, jint max_tokens, jobject callback) {
     auto * engine = reinterpret_cast<Engine *>(handle);
     if (!engine || !engine->model || !engine->context) return env->NewStringUTF("");
@@ -497,7 +497,7 @@ Java_com_example_instantvoicetranslate_translation_LlamaCppEngine_nativeGenerate
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_example_instantvoicetranslate_translation_LlamaCppEngine_nativeReset(
+Java_ca_rivulet_triptranslate_translation_LlamaCppEngine_nativeReset(
         JNIEnv *, jobject, jlong handle) {
     auto * engine = reinterpret_cast<Engine *>(handle);
     if (engine && engine->context) {
@@ -508,7 +508,7 @@ Java_com_example_instantvoicetranslate_translation_LlamaCppEngine_nativeReset(
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_example_instantvoicetranslate_translation_LlamaCppEngine_nativeFree(
+Java_ca_rivulet_triptranslate_translation_LlamaCppEngine_nativeFree(
         JNIEnv *, jobject, jlong handle) {
     auto * engine = reinterpret_cast<Engine *>(handle);
     if (!engine) return;

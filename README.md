@@ -118,6 +118,52 @@ Everything runs **100% locally and privately** on your device after the translat
 
 ---
 
+## Build Performance & Caching Optimization
+
+This project is configured with advanced caching and parallelization to enable fast, incremental builds and sub-minute unit testing.
+
+### 1. Install `ccache` for Native C++ Build Acceleration
+
+The native translation core (`llama.cpp`) compiles C/C++ files during build time. Installing `ccache` allows CMake to cache compiled object files across builds.
+
+* **Windows (via WinGet)**:
+  ```powershell
+  winget install --id Ccache.Ccache --accept-source-agreements --accept-package-agreements
+  ```
+* **macOS (via Homebrew)**:
+  ```bash
+  brew install ccache
+  ```
+* **Linux (Debian/Ubuntu)**:
+  ```bash
+  sudo apt-get install ccache
+  ```
+
+*The root CMake configuration ([`CMakeLists.txt`](file:///C:/Users/micha/git/offline-translator/InstantVoiceTranslate/app/src/main/cpp/CMakeLists.txt)) automatically detects and hooks `ccache` into `CMAKE_C_COMPILER_LAUNCHER` and `CMAKE_CXX_COMPILER_LAUNCHER`.*
+
+### 2. Pre-Configured Gradle Optimizations
+
+The following performance settings are enabled in [`gradle.properties`](file:///C:/Users/micha/git/offline-translator/InstantVoiceTranslate/gradle.properties):
+
+* **Build Cache (`org.gradle.caching=true`)**: Reuses compiled Kotlin, KSP, and Java task outputs across builds.
+* **Configuration Cache (`org.gradle.configuration-cache=true`)**: Skips evaluating build scripts on subsequent runs when inputs haven't changed.
+* **Parallel Execution (`org.gradle.parallel=true`)**: Runs independent tasks concurrently across CPU cores.
+* **Memory & GC Tuning (`org.gradle.jvmargs=-Xmx4096m -XX:+UseParallelGC -XX:MaxMetaspaceSize=1g`)**: Allocates 4 GB heap and parallel garbage collection to eliminate GC thrashing during KSP and Kotlin compiler phases.
+* **Static Debug Versioning**: Debug builds use a static `versionName` (`0.2-debug`) to prevent invalidating `BuildConfig.java` on every build. Timestamps are attached exclusively to release builds.
+
+### 3. Tips for Fast Everyday Development
+
+* **Run Targeted Unit Tests**:
+  ```powershell
+  .\gradlew :app:testDebugUnitTest --tests "ca.rivulet.triptranslate.AppSettingsTest"
+  ```
+* **Use Offline Mode** (when no new dependencies are being downloaded):
+  ```powershell
+  .\gradlew testDebugUnitTest --offline
+  ```
+
+---
+
 ## Tech Stack & Dependencies
 
 | Component | Technology |
@@ -132,3 +178,4 @@ Everything runs **100% locally and privately** on your device after the translat
 | **Dependency Injection** | Dagger Hilt 2.59.2 + KSP |
 | **Min / Target SDK** | 29 (Android 10) / 36 (Android 16) |
 | **ABI Target** | `arm64-v8a` (16 KB page-size flexible) |
+

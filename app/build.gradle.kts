@@ -26,7 +26,7 @@ val hasReleaseSigning = keystorePropertiesFile.exists() &&
     !keystoreProperties.getProperty("storeFile").isNullOrBlank()
 
 android {
-    namespace = "com.example.instantvoicetranslate"
+    namespace = "ca.rivulet.triptranslate"
     compileSdk = 36
 
     externalNativeBuild {
@@ -39,11 +39,11 @@ android {
     ndkVersion = "28.2.13676358"
 
     defaultConfig {
-        applicationId = "com.example.instantvoicetranslate"
+        applicationId = "ca.rivulet.triptranslate"
         minSdk = 29 // Android 10 — required for AudioPlaybackCapture
         targetSdk = 36
         versionCode = 2
-        versionName = "0.2-$buildVersionTimestamp"
+        versionName = "0.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -78,6 +78,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            versionNameSuffix = "-$buildVersionTimestamp"
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
             }

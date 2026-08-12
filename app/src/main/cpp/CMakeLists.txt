@@ -6,6 +6,18 @@ project("llama-android")
 # generated object directory length while remaining within Windows limits.
 set(CMAKE_OBJECT_PATH_MAX 250)
 
+# Accelerate C/C++ builds with ccache if available
+find_program(CCACHE_PROGRAM ccache)
+if(NOT CCACHE_PROGRAM)
+    file(GLOB WINGET_CCACHE "$ENV{LOCALAPPDATA}/Microsoft/WinGet/Packages/Ccache.Ccache_*/ccache-*/ccache.exe")
+    list(GET WINGET_CCACHE 0 CCACHE_PROGRAM)
+endif()
+if(CCACHE_PROGRAM)
+    set(CMAKE_C_COMPILER_LAUNCHER "${CCACHE_PROGRAM}")
+    set(CMAKE_CXX_COMPILER_LAUNCHER "${CCACHE_PROGRAM}")
+    message(STATUS "Using ccache: ${CCACHE_PROGRAM}")
+endif()
+
 set(LLAMA_BUILD_COMMON OFF CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
