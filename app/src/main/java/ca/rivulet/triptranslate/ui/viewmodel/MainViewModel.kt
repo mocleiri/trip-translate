@@ -5,7 +5,9 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.graphics.Rect
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -72,6 +74,11 @@ class MainViewModel @Inject constructor(
     ) {
         val chineseOnly: Boolean get() = languageFilterOnly
     }
+    data class PdfPagePreview(
+        val bitmap: Bitmap,
+        val pageIndex: Int,
+        val pageCount: Int,
+    )
 
     companion object {
         private const val TAG = "MainViewModel"
@@ -85,6 +92,12 @@ class MainViewModel @Inject constructor(
     val isProcessingImage: StateFlow<Boolean> = translationUiState.isProcessingImage
     private val _imageOcrReview = MutableStateFlow<ImageOcrReview?>(null)
     val imageOcrReview: StateFlow<ImageOcrReview?> = _imageOcrReview.asStateFlow()
+    private val _pdfPagePreview = MutableStateFlow<PdfPagePreview?>(null)
+    val pdfPagePreview: StateFlow<PdfPagePreview?> = _pdfPagePreview.asStateFlow()
+    private val _isRenderingPdf = MutableStateFlow(false)
+    val isRenderingPdf: StateFlow<Boolean> = _isRenderingPdf.asStateFlow()
+    private var pdfFileDescriptor: ParcelFileDescriptor? = null
+    private var pdfRenderer: PdfRenderer? = null
     private var imageTranslationJob: Job? = null
     val partialText: StateFlow<String> = translationUiState.partialText
     val originalText: StateFlow<String> = translationUiState.originalText
@@ -295,6 +308,132 @@ class MainViewModel @Inject constructor(
                 translationUiState.setError("Image OCR failed: ${error.message}")
             } finally {
                 bitmap?.recycle()
+                translationUiState.setProcessingImage(false)
+            }
+        }
+    }
+
+    /** Opens a PDF selected through ACTION_OPEN_DOCUMENT and renders its first page. */
+    fun openPdf(uri: Uri) {
+        if (_isRenderingPdf.value || translationUiState.isProcessingImage.value) return
+        viewModelScope.launch {
+            _isRenderingPdf.value = true
+            try {
+                withContext(Dispatchers.IO) {
+                    closePdf()
+                    val descriptor = application.contentResolver.openFileDescriptor(uri, "r")
+                        ?: error("Unable to open this PDF")
+                    val renderer = PdfRenderer(descriptor)
+                    if (renderer.pageCount == 0) {
+                        renderer.close()
+                        descriptor.close()
+                        error("This PDF has no pages")
+                    }
+                    pdfFileDescriptor = descriptor
+                    pdfRenderer = renderer
+                    renderPdfPageInternal(0)
+                }
+            } catch (error: Exception) {
+                Log.e(TAG, "PDF open failed", error)
+                translationUiState.setError("PDF open failed: ${error.message}")
+            } finally {
+                _isRenderingPdf.value = false
+            }
+        }
+    }
+
+    fun showPdfPage(pageIndex: Int) {
+        if (_isRenderingPdf.value) return
+        viewModelScope.launch {
+            _isRenderingPdf.value = true
+            try {
+                withContext(Dispatchers.IO) { renderPdfPageInternal(pageIndex) }
+            } catch (error: Exception) {
+                Log.e(TAG, "PDF render failed", error)
+                translationUiState.setError("PDF page render failed: ${error.message}")
+            } finally {
+                _isRenderingPdf.value = false
+            }
+        }
+    }
+
+    /** Copies the displayed PDF page into the established image OCR review flow. */
+    fun processCurrentPdfPage() {
+        val page = _pdfPagePreview.value ?: return
+        val copy = page.bitmap.copy(Bitmap.Config.ARGB_8888, false)
+        if (copy == null) {
+            translationUiState.setError("Unable to prepare this PDF page for OCR")
+            return
+        }
+        processBitmap(copy)
+    }
+
+    fun closePdf() {
+        _pdfPagePreview.value?.bitmap?.takeIf { !it.isRecycled }?.recycle()
+        _pdfPagePreview.value = null
+        pdfRenderer?.close()
+        pdfRenderer = null
+        pdfFileDescriptor?.close()
+        pdfFileDescriptor = null
+    }
+
+    private fun renderPdfPageInternal(pageIndex: Int) {
+        val renderer = pdfRenderer ?: error("No PDF is open")
+        val safePageIndex = pageIndex.coerceIn(0, renderer.pageCount - 1)
+        val page = renderer.openPage(safePageIndex)
+        val bitmap = try {
+            // 2x improves small CJK glyph recognition without retaining an entire PDF in memory.
+            Bitmap.createBitmap(page.width * 2, page.height * 2, Bitmap.Config.ARGB_8888).also {
+                page.render(it, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+            }
+        } finally {
+            page.close()
+        }
+        val oldBitmap = _pdfPagePreview.value?.bitmap
+        _pdfPagePreview.value = PdfPagePreview(bitmap, safePageIndex, renderer.pageCount)
+        oldBitmap?.takeIf { it !== bitmap && !it.isRecycled }?.recycle()
+    }
+
+    private fun processBitmap(loadedBitmap: Bitmap) {
+        if (translationUiState.isRunning.value || translationUiState.isProcessingImage.value) {
+            loadedBitmap.recycle()
+            return
+        }
+        imageTranslationJob?.cancel()
+        _imageOcrReview.value?.bitmap?.takeIf { !it.isRecycled }?.recycle()
+        _imageOcrReview.value = null
+        translationUiState.setProcessingImage(true)
+        viewModelScope.launch {
+            var bitmap: Bitmap? = loadedBitmap
+            try {
+                val currentSettings = settingsRepository.settings.first()
+                val srcLang = currentSettings.sourceLanguage
+                val tgtLang = currentSettings.targetLanguage
+                val candidates = withContext(Dispatchers.Default) {
+                    ocrTextRecognizer.recognize(loadedBitmap, srcLang)
+                        .mapIndexedNotNull { index, block ->
+                            val bounds = block.bounds ?: return@mapIndexedNotNull null
+                            val text = block.text.trim()
+                            if (text.isBlank()) return@mapIndexedNotNull null
+                            ImageOcrCandidate(index, text, bounds, isTextInLanguage(text, srcLang))
+                        }
+                }
+                if (candidates.isEmpty()) {
+                    translationUiState.setError("No text found on this page")
+                    return@launch
+                }
+                bitmap = null
+                _imageOcrReview.value = ImageOcrReview(
+                    bitmap = loadedBitmap,
+                    candidates = candidates,
+                    sourceLanguage = srcLang,
+                    targetLanguage = tgtLang,
+                )
+            } catch (error: Exception) {
+                Log.e(TAG, "Image OCR failed", error)
+                translationUiState.setError("Image OCR failed: ${error.message}")
+            } finally {
+                bitmap?.takeIf { !it.isRecycled }?.recycle()
                 translationUiState.setProcessingImage(false)
             }
         }

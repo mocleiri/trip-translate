@@ -7,15 +7,18 @@ import android.media.projection.MediaProjectionManager
 import androidx.core.content.FileProvider
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -38,6 +41,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
@@ -48,6 +53,7 @@ import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
@@ -83,6 +89,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -124,6 +131,7 @@ enum class MainViewMode {
     STREAM,        // Maximized Conversation Stream & Live Voice
     FACE_TO_FACE,  // 2-Way Inverted Travel Conversation
     CAMERA,        // Dedicated Photo OCR & Pull Crop Box
+    PDF,           // Imported PDF page OCR
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -168,6 +176,12 @@ fun MainScreen(
         uri?.let {
             currentMode = MainViewMode.CAMERA
             viewModel.processImage(it)
+        }
+    }
+    val pdfPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let {
+            currentMode = MainViewMode.PDF
+            viewModel.openPdf(it)
         }
     }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
@@ -278,7 +292,7 @@ fun MainScreen(
                 .padding(padding)
                 .padding(horizontal = 14.dp),
         ) {
-            // Mode Pill Selector: [ Stream | Face-to-Face | Camera ]
+            // Mode Pill Selector
             SingleChoiceSegmentedButtonRow(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -287,7 +301,7 @@ fun MainScreen(
                 SegmentedButton(
                     selected = currentMode == MainViewMode.STREAM,
                     onClick = { currentMode = MainViewMode.STREAM },
-                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 3),
+                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 4),
                     icon = { Icon(Icons.Default.Forum, contentDescription = null, modifier = Modifier.size(16.dp)) }
                 ) {
                     Text("Stream", maxLines = 1, style = MaterialTheme.typography.labelMedium)
@@ -295,7 +309,7 @@ fun MainScreen(
                 SegmentedButton(
                     selected = currentMode == MainViewMode.FACE_TO_FACE,
                     onClick = { currentMode = MainViewMode.FACE_TO_FACE },
-                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 3),
+                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 4),
                     icon = { Icon(Icons.Default.People, contentDescription = null, modifier = Modifier.size(16.dp)) }
                 ) {
                     Text("Face-to-Face", maxLines = 1, style = MaterialTheme.typography.labelMedium)
@@ -303,10 +317,18 @@ fun MainScreen(
                 SegmentedButton(
                     selected = currentMode == MainViewMode.CAMERA,
                     onClick = { currentMode = MainViewMode.CAMERA },
-                    shape = SegmentedButtonDefaults.itemShape(index = 2, count = 3),
+                    shape = SegmentedButtonDefaults.itemShape(index = 2, count = 4),
                     icon = { Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp)) }
                 ) {
                     Text("Camera", maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                }
+                SegmentedButton(
+                    selected = currentMode == MainViewMode.PDF,
+                    onClick = { currentMode = MainViewMode.PDF },
+                    shape = SegmentedButtonDefaults.itemShape(index = 3, count = 4),
+                    icon = { Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                ) {
+                    Text("PDF", maxLines = 1, style = MaterialTheme.typography.labelMedium)
                 }
             }
 
@@ -509,6 +531,33 @@ fun MainScreen(
                                 currentMode = MainViewMode.STREAM
                             },
                             onDismiss = viewModel::dismissImageReview,
+                            onStop = viewModel::stopImageTranslation,
+                            onSwapDirection = viewModel::toggleLanguageDirection,
+                        )
+                    }
+
+                    MainViewMode.PDF -> {
+                        val pdfPagePreview by viewModel.pdfPagePreview.collectAsStateWithLifecycle()
+                        val isRenderingPdf by viewModel.isRenderingPdf.collectAsStateWithLifecycle()
+                        PdfModeContent(
+                            pdfPagePreview = pdfPagePreview,
+                            imageOcrReview = imageOcrReview,
+                            isRenderingPdf = isRenderingPdf,
+                            isProcessingImage = isProcessingImage,
+                            onPickPdf = { pdfPickerLauncher.launch(arrayOf("application/pdf")) },
+                            onShowPage = viewModel::showPdfPage,
+                            onRecognizePage = viewModel::processCurrentPdfPage,
+                            onClosePdf = viewModel::closePdf,
+                            onToggleCandidate = viewModel::toggleImageCandidate,
+                            onSelectAllCandidates = { viewModel.setAllImageCandidates(true) },
+                            onDeselectAllCandidates = { viewModel.setAllImageCandidates(false) },
+                            onToggleChineseOnly = viewModel::toggleChineseOnly,
+                            onSelectInBounds = viewModel::selectCandidatesInBounds,
+                            onTranslate = {
+                                viewModel.translateSelectedImageText()
+                                currentMode = MainViewMode.STREAM
+                            },
+                            onDismissReview = viewModel::dismissImageReview,
                             onStop = viewModel::stopImageTranslation,
                             onSwapDirection = viewModel::toggleLanguageDirection,
                         )
@@ -1049,6 +1098,140 @@ private fun CameraModeContent(
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/** Imports a PDF, lets the user browse rendered pages, then reuses the photo OCR review UI. */
+@Composable
+private fun PdfModeContent(
+    pdfPagePreview: MainViewModel.PdfPagePreview?,
+    imageOcrReview: MainViewModel.ImageOcrReview?,
+    isRenderingPdf: Boolean,
+    isProcessingImage: Boolean,
+    onPickPdf: () -> Unit,
+    onShowPage: (Int) -> Unit,
+    onRecognizePage: () -> Unit,
+    onClosePdf: () -> Unit,
+    onToggleCandidate: (Int) -> Unit,
+    onSelectAllCandidates: () -> Unit,
+    onDeselectAllCandidates: () -> Unit,
+    onToggleChineseOnly: () -> Unit,
+    onSelectInBounds: (android.graphics.Rect) -> Unit,
+    onTranslate: () -> Unit,
+    onDismissReview: () -> Unit,
+    onStop: () -> Unit,
+    onSwapDirection: () -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        if (imageOcrReview != null) {
+            if (isProcessingImage) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Recognizing PDF text…", style = MaterialTheme.typography.bodyMedium)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    FilledTonalButton(onClick = onStop) { Text("Stop") }
+                }
+            }
+            ImageOcrReviewPanel(
+                review = imageOcrReview,
+                translating = isProcessingImage,
+                onToggle = onToggleCandidate,
+                onSelectAll = onSelectAllCandidates,
+                onDeselectAll = onDeselectAllCandidates,
+                onToggleChineseOnly = onToggleChineseOnly,
+                onSelectInBounds = onSelectInBounds,
+                onTranslate = onTranslate,
+                onDismiss = onDismissReview,
+                onSwapDirection = onSwapDirection,
+            )
+            return
+        }
+
+        if (pdfPagePreview == null) {
+            Column(
+                modifier = Modifier.fillMaxSize().padding(16.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(52.dp))
+                Spacer(modifier = Modifier.height(12.dp))
+                Text("Translate a PDF page", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    "Choose a PDF, swipe to the page you need, then recognize its text.",
+                    textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Spacer(modifier = Modifier.height(16.dp))
+                Button(onClick = onPickPdf, enabled = !isRenderingPdf) { Text("Choose PDF") }
+            }
+            return
+        }
+
+        val page = pdfPagePreview
+        var dragDistance by remember(page.pageIndex) { mutableFloatStateOf(0f) }
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                "Page ${page.pageIndex + 1} of ${page.pageCount}",
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.padding(vertical = 8.dp),
+            )
+            Card(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .pointerInput(page.pageIndex, page.pageCount, isRenderingPdf) {
+                        detectHorizontalDragGestures(
+                            onHorizontalDrag = { _, amount -> dragDistance += amount },
+                            onDragEnd = {
+                                when {
+                                    dragDistance > 80f && page.pageIndex > 0 && !isRenderingPdf -> onShowPage(page.pageIndex - 1)
+                                    dragDistance < -80f && page.pageIndex < page.pageCount - 1 && !isRenderingPdf -> onShowPage(page.pageIndex + 1)
+                                }
+                                dragDistance = 0f
+                            },
+                            onDragCancel = { dragDistance = 0f },
+                        )
+                    },
+            ) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Image(
+                        bitmap = page.bitmap.asImageBitmap(),
+                        contentDescription = "PDF page ${page.pageIndex + 1}",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    if (isRenderingPdf) CircularProgressIndicator()
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedButton(
+                    onClick = { onShowPage(page.pageIndex - 1) },
+                    enabled = page.pageIndex > 0 && !isRenderingPdf,
+                    modifier = Modifier.weight(1f),
+                ) { Text("Previous") }
+                Button(
+                    onClick = onRecognizePage,
+                    enabled = !isRenderingPdf && !isProcessingImage,
+                    modifier = Modifier.weight(1.25f),
+                ) { Text("Recognize text") }
+                OutlinedButton(onClick = onClosePdf, enabled = !isRenderingPdf, modifier = Modifier.weight(1f)) {
+                    Text("Close")
                 }
             }
         }
