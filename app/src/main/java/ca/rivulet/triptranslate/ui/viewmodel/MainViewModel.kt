@@ -369,7 +369,8 @@ class MainViewModel @Inject constructor(
     }
 
     fun closePdf() {
-        _pdfPagePreview.value?.bitmap?.takeIf { !it.isRecycled }?.recycle()
+        // Do not recycle here: Compose may still be drawing the previous page for a frame.
+        // The bitmap becomes collectible after the state reference is cleared.
         _pdfPagePreview.value = null
         pdfRenderer?.close()
         pdfRenderer = null
@@ -389,9 +390,9 @@ class MainViewModel @Inject constructor(
         } finally {
             page.close()
         }
-        val oldBitmap = _pdfPagePreview.value?.bitmap
         _pdfPagePreview.value = PdfPagePreview(bitmap, safePageIndex, renderer.pageCount)
-        oldBitmap?.takeIf { it !== bitmap && !it.isRecycled }?.recycle()
+        // Compose can retain the preceding bitmap while producing its next frame. Let GC
+        // reclaim it instead of recycling it while Canvas may still reference it.
     }
 
     private fun processBitmap(loadedBitmap: Bitmap) {
