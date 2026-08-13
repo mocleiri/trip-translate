@@ -1,0 +1,15 @@
+package ca.rivulet.triptranslate.data.bookmarks
+
+import kotlinx.coroutines.flow.Flow
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class TranslationBookmarkRepository @Inject constructor(private val dao: TranslationBookmarkDao) {
+    val bookmarks: Flow<List<TranslationBookmark>> = dao.observeAll()
+    suspend fun addFolder(name: String, parentId: Long?) = dao.insert(TranslationBookmark(name = name, parentId = parentId, isFolder = true, sortOrder = System.nanoTime()))
+    suspend fun addTranslation(name: String, parentId: Long?, source: String, translated: String, sourceLanguage: String, targetLanguage: String) =
+        dao.insert(TranslationBookmark(name = name, parentId = parentId, sourceText = source, translatedText = translated, sourceLanguage = sourceLanguage, targetLanguage = targetLanguage, sortOrder = System.nanoTime()))
+    suspend fun update(bookmark: TranslationBookmark) = dao.update(bookmark)
+    suspend fun delete(id: Long) = dao.deleteWithChildren(id)
+}

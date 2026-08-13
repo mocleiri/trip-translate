@@ -17,6 +17,8 @@ import ca.rivulet.triptranslate.data.AppSettings
 import ca.rivulet.triptranslate.data.ModelStatus
 import ca.rivulet.triptranslate.data.SettingsRepository
 import ca.rivulet.triptranslate.data.TranslationUiState
+import ca.rivulet.triptranslate.data.bookmarks.TranslationBookmark
+import ca.rivulet.triptranslate.data.bookmarks.TranslationBookmarkRepository
 import ca.rivulet.triptranslate.data.history.TranslationHistoryEntry
 import ca.rivulet.triptranslate.data.history.TranslationHistoryRepository
 import ca.rivulet.triptranslate.ocr.OcrTextRecognizer
@@ -60,6 +62,7 @@ class MainViewModel @Inject constructor(
     private val ttsEngine: TtsEngine,
     private val llamaCppEngine: LlamaCppEngine,
     private val translationHistoryRepository: TranslationHistoryRepository,
+    private val bookmarkRepository: TranslationBookmarkRepository,
     private val ocrTextRecognizer: OcrTextRecognizer,
     private val translator: TextTranslator,
 ) : AndroidViewModel(application) {
@@ -120,6 +123,8 @@ class MainViewModel @Inject constructor(
                 translationHistoryRepository.search(query.trim())
             }
         }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val bookmarks: StateFlow<List<TranslationBookmark>> = bookmarkRepository.bookmarks
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val error: StateFlow<String?> = translationUiState.error
     val modelStatus: StateFlow<ModelStatus> = hyMt2ModelManager.status
@@ -714,6 +719,21 @@ class MainViewModel @Inject constructor(
             translationHistoryRepository.markDeleted(entry.id)
         }
     }
+
+    fun bookmarkHistoryEntry(entry: TranslationHistoryEntry, name: String, parentId: Long?) {
+        if (name.isBlank()) return
+        viewModelScope.launch {
+            bookmarkRepository.addTranslation(name.trim(), parentId, entry.sourceText, entry.translatedText, entry.sourceLanguage, entry.targetLanguage)
+        }
+    }
+
+    fun createBookmarkFolder(name: String, parentId: Long?) {
+        if (name.isBlank()) return
+        viewModelScope.launch { bookmarkRepository.addFolder(name.trim(), parentId) }
+    }
+
+    fun updateBookmark(bookmark: TranslationBookmark) = viewModelScope.launch { bookmarkRepository.update(bookmark) }
+    fun deleteBookmark(id: Long) = viewModelScope.launch { bookmarkRepository.delete(id) }
 
     fun clearAllHistory() {
         viewModelScope.launch {

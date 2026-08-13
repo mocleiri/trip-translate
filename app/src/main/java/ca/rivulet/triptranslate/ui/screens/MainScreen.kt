@@ -47,6 +47,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
@@ -121,6 +122,7 @@ import ca.rivulet.triptranslate.audio.AudioCaptureManager
 import ca.rivulet.triptranslate.data.ModelStatus
 import ca.rivulet.triptranslate.data.TranslationUiState
 import ca.rivulet.triptranslate.data.history.TranslationHistoryEntry
+import ca.rivulet.triptranslate.data.bookmarks.TranslationBookmark
 import ca.rivulet.triptranslate.ui.utils.LanguageUtils
 import ca.rivulet.triptranslate.ui.viewmodel.MainViewModel
 import java.io.File
@@ -150,6 +152,7 @@ fun MainScreen(
     val segments by viewModel.segments.collectAsStateWithLifecycle()
     val partialText by viewModel.partialText.collectAsStateWithLifecycle()
     val translationHistory by viewModel.translationHistory.collectAsStateWithLifecycle()
+    val bookmarks by viewModel.bookmarks.collectAsStateWithLifecycle()
     val historySearchQuery by viewModel.historySearchQuery.collectAsStateWithLifecycle()
     val playingHistoryEntryId by viewModel.playingHistoryEntryId.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
@@ -164,6 +167,8 @@ fun MainScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
     var currentMode by remember { mutableStateOf(MainViewMode.STREAM) }
+    var showBookmarks by remember { mutableStateOf(false) }
+    var bookmarkTarget by remember { mutableStateOf<TranslationHistoryEntry?>(null) }
     val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
 
     val mediaProjectionLauncher = rememberLauncherForActivityResult(
@@ -282,6 +287,9 @@ fun MainScreen(
 
                     IconButton(onClick = onNavigateToSettings) {
                         Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.action_settings))
+                    }
+                    IconButton(onClick = { showBookmarks = true }) {
+                        Icon(Icons.Default.BookmarkAdd, contentDescription = "Open bookmarks")
                     }
                 }
             )
@@ -448,6 +456,7 @@ fun MainScreen(
                             onSearchQueryChanged = viewModel::updateHistorySearchQuery,
                             onSpeak = viewModel::speakHistory,
                             onDelete = viewModel::deleteHistoryEntry,
+                            onBookmark = { bookmarkTarget = it },
                             onClearAll = viewModel::clearAllHistory,
                             onResume = viewModel::resumeTranslation,
                             onToggleMic = {
@@ -568,6 +577,14 @@ fun MainScreen(
             }
         }
     }
+    bookmarkTarget?.let { entry ->
+        BookmarkNameDialog(
+            folders = bookmarks.filter { it.isFolder },
+            onDismiss = { bookmarkTarget = null },
+            onSave = { name, parentId -> viewModel.bookmarkHistoryEntry(entry, name, parentId); bookmarkTarget = null },
+        )
+    }
+    if (showBookmarks) BookmarkTreeDialog(bookmarks, onDismiss = { showBookmarks = false }, onCreateFolder = viewModel::createBookmarkFolder, onUpdate = viewModel::updateBookmark, onDelete = viewModel::deleteBookmark)
 }
 
 /** Mode 1: Maximized Stream Mode with Floating Bottom Action Dock. */
@@ -584,6 +601,7 @@ private fun StreamModeContent(
     onSearchQueryChanged: (String) -> Unit,
     onSpeak: (TranslationHistoryEntry) -> Unit,
     onDelete: (TranslationHistoryEntry) -> Unit,
+    onBookmark: (TranslationHistoryEntry) -> Unit,
     onClearAll: () -> Unit,
     onResume: () -> Unit,
     onToggleMic: () -> Unit,
@@ -627,6 +645,7 @@ private fun StreamModeContent(
                 onSpeak = onSpeak,
                 playingHistoryEntryId = playingHistoryEntryId,
                 onDelete = onDelete,
+                onBookmark = onBookmark,
                 onClearAll = onClearAll,
                 modifier = Modifier.weight(1f),
             )
@@ -1024,16 +1043,19 @@ private fun FaceToFaceCard(
                 label = "faceToFaceText",
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f, fill = false)
+                    .weight(1f)
                     .padding(vertical = 8.dp)
             ) { targetText ->
+                val textScrollState = rememberScrollState()
                 Text(
                     text = targetText,
                     style = MaterialTheme.typography.headlineMedium.copy(fontSize = 24.sp),
                     fontWeight = FontWeight.Bold,
                     color = contentColor,
                     textAlign = TextAlign.Start,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(textScrollState),
                 )
             }
 
@@ -1258,7 +1280,8 @@ private fun PdfModeContent(
         }
 
         val page = pdfPagePreview
-        var dragDistance by remember(page.pageIndex) { mutableFloatStateOf(0f) }
+        var scale by remember(page.pageIndex) { mutableFloatStateOf(1f) }
+        var pan by remember(page.pageIndex) { mutableStateOf(Offset.Zero) }
         Column(
             modifier = Modifier.fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -1272,18 +1295,22 @@ private fun PdfModeContent(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .pointerInput(page.pageIndex, page.pageCount, isRenderingPdf) {
-                        detectHorizontalDragGestures(
-                            onHorizontalDrag = { _, amount -> dragDistance += amount },
-                            onDragEnd = {
-                                when {
-                                    dragDistance > 80f && page.pageIndex > 0 && !isRenderingPdf -> onShowPage(page.pageIndex - 1)
-                                    dragDistance < -80f && page.pageIndex < page.pageCount - 1 && !isRenderingPdf -> onShowPage(page.pageIndex + 1)
-                                }
-                                dragDistance = 0f
-                            },
-                            onDragCancel = { dragDistance = 0f },
-                        )
+                    .clipToBounds()
+                    .pointerInput(page.pageIndex, isRenderingPdf) {
+                        detectTransformGestures { _, panChange, zoomChange, _ ->
+                            val newScale = (scale * zoomChange).coerceIn(1f, 5f)
+                            val maxPanX = (size.width * (newScale - 1f)) / 2f
+                            val maxPanY = (size.height * (newScale - 1f)) / 2f
+                            scale = newScale
+                            pan = if (newScale > 1f) {
+                                Offset(
+                                    (pan.x + panChange.x).coerceIn(-maxPanX, maxPanX),
+                                    (pan.y + panChange.y).coerceIn(-maxPanY, maxPanY),
+                                )
+                            } else {
+                                Offset.Zero
+                            }
+                        }
                     },
             ) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -1291,13 +1318,35 @@ private fun PdfModeContent(
                         bitmap = page.bitmap.asImageBitmap(),
                         contentDescription = "PDF page ${page.pageIndex + 1}",
                         contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = scale
+                                scaleY = scale
+                                translationX = pan.x
+                                translationY = pan.y
+                            },
                     )
                     if (isRenderingPdf) CircularProgressIndicator()
+                    if (scale > 1f) {
+                        FilledTonalButton(
+                            onClick = {
+                                scale = 1f
+                                pan = Offset.Zero
+                            },
+                            modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp),
+                        ) { Text("Reset zoom") }
+                    }
                 }
             }
+            Text(
+                "Pinch to zoom • Drag to pan",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 6.dp),
+            )
             Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -1306,10 +1355,21 @@ private fun PdfModeContent(
                     enabled = page.pageIndex > 0 && !isRenderingPdf,
                     modifier = Modifier.weight(1f),
                 ) { Text("Previous") }
+                OutlinedButton(
+                    onClick = { onShowPage(page.pageIndex + 1) },
+                    enabled = page.pageIndex < page.pageCount - 1 && !isRenderingPdf,
+                    modifier = Modifier.weight(1f),
+                ) { Text("Next") }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Button(
                     onClick = onRecognizePage,
                     enabled = !isRenderingPdf && !isProcessingImage,
-                    modifier = Modifier.weight(1.25f),
+                    modifier = Modifier.weight(1f),
                 ) { Text("Recognize text") }
                 OutlinedButton(onClick = onClosePdf, enabled = !isRenderingPdf, modifier = Modifier.weight(1f)) {
                     Text("Close")
@@ -1727,6 +1787,7 @@ private fun SegmentHistory(
     onSpeak: (TranslationHistoryEntry) -> Unit,
     playingHistoryEntryId: Long?,
     onDelete: (TranslationHistoryEntry) -> Unit,
+    onBookmark: (TranslationHistoryEntry) -> Unit,
     onClearAll: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1841,6 +1902,7 @@ private fun SegmentHistory(
                                 isSpeaking = entry.id == playingHistoryEntryId,
                                 onSpeak = { onSpeak(entry) },
                                 onDelete = { onDelete(entry) },
+                                onBookmark = { onBookmark(entry) },
                             )
                         }
                     }
@@ -1878,6 +1940,7 @@ private fun HistoryEntry(
     isSpeaking: Boolean,
     onSpeak: () -> Unit,
     onDelete: () -> Unit,
+    onBookmark: () -> Unit,
 ) {
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(modifier = Modifier.padding(12.dp)) {
@@ -1907,7 +1970,128 @@ private fun HistoryEntry(
                         contentDescription = "Delete translation",
                     )
                 }
+                IconButton(onClick = onBookmark) {
+                    Icon(Icons.Default.BookmarkAdd, contentDescription = "Bookmark translation")
+                }
             }
         }
     }
+}
+
+@Composable
+private fun BookmarkNameDialog(
+    folders: List<TranslationBookmark>, onDismiss: () -> Unit, onSave: (String, Long?) -> Unit,
+) {
+    var name by remember { mutableStateOf("") }
+    var parentId by remember { mutableStateOf<Long?>(null) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Save translation") },
+        text = {
+            Column {
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Bookmark name") }, singleLine = true)
+                Text("Folder", modifier = Modifier.padding(top = 12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(selected = parentId == null, onClick = { parentId = null }, label = { Text("Root") })
+                    folders.take(3).forEach { folder ->
+                        FilterChip(selected = parentId == folder.id, onClick = { parentId = folder.id }, label = { Text(folder.name, maxLines = 1) })
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(name.trim().replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }, parentId) }, enabled = name.isNotBlank()) { Text("Save") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun BookmarkTreeDialog(
+    bookmarks: List<TranslationBookmark>, onDismiss: () -> Unit,
+    onCreateFolder: (String, Long?) -> Unit, onUpdate: (TranslationBookmark) -> Unit, onDelete: (Long) -> Unit,
+) {
+    var search by remember { mutableStateOf("") }
+    var folderName by remember { mutableStateOf("") }
+    var moving by remember { mutableStateOf<TranslationBookmark?>(null) }
+    val matches = bookmarks.filter { search.isBlank() || it.name.contains(search, true) || it.sourceText.contains(search, true) || it.translatedText.contains(search, true) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Bookmarks") },
+        text = {
+            Column(modifier = Modifier.heightIn(max = 440.dp)) {
+                OutlinedTextField(value = search, onValueChange = { search = it }, label = { Text("Search bookmarks") }, singleLine = true)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(value = folderName, onValueChange = { folderName = it }, label = { Text("New folder") }, singleLine = true, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { onCreateFolder(folderName, null); folderName = "" }, enabled = folderName.isNotBlank()) { Text("Add") }
+                }
+                LazyColumn {
+                    fun addBranch(parentId: Long?, depth: Int) {
+                        matches.filter { it.parentId == parentId }.forEach { item ->
+                            item(key = item.id) {
+                                Row(modifier = Modifier.fillMaxWidth().padding(start = (depth * 16).dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .pointerInput(item.id) {
+                                                detectTapGestures(onLongPress = { moving = item })
+                                            },
+                                    ) {
+                                        Text(if (item.isFolder) "▾ ${item.name}" else item.name, fontWeight = if (item.isFolder) FontWeight.Bold else FontWeight.Normal)
+                                        if (!item.isFolder) Text(item.translatedText, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    TextButton(onClick = { onDelete(item.id) }) { Text("×") }
+                                }
+                            }
+                            if (item.isFolder) addBranch(item.id, depth + 1)
+                        }
+                    }
+                    addBranch(null, 0)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
+    )
+    moving?.let { item ->
+        val descendants = remember(bookmarks, item.id) {
+            buildSet {
+                var frontier = setOf(item.id)
+                while (frontier.isNotEmpty()) {
+                    addAll(frontier)
+                    frontier = bookmarks.filter { it.parentId in frontier }.map { it.id }.toSet()
+                }
+            }
+        }
+        BookmarkMoveDialog(
+            item = item,
+            // A folder cannot be moved into itself or one of its descendants.
+            folders = bookmarks.filter { it.isFolder && it.id !in descendants },
+            onDismiss = { moving = null },
+            onMove = { parentId -> onUpdate(item.copy(parentId = parentId, sortOrder = System.nanoTime())); moving = null },
+        )
+    }
+}
+
+@Composable
+private fun BookmarkMoveDialog(
+    item: TranslationBookmark,
+    folders: List<TranslationBookmark>,
+    onDismiss: () -> Unit,
+    onMove: (Long?) -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Move ${item.name}") },
+        text = {
+            Column(modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                Text("Choose where to place this item${if (item.isFolder) " and its subtree" else ""}.")
+                TextButton(onClick = { onMove(null) }, modifier = Modifier.fillMaxWidth()) { Text("Top level") }
+                folders.forEach { folder ->
+                    TextButton(onClick = { onMove(folder.id) }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Inside ${folder.name}")
+                    }
+                }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        confirmButton = {},
+    )
 }
