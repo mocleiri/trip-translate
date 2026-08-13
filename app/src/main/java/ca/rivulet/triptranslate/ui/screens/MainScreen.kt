@@ -2,6 +2,7 @@ package ca.rivulet.triptranslate.ui.screens
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.media.projection.MediaProjectionManager
 import androidx.core.content.FileProvider
@@ -70,9 +71,11 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Search
@@ -177,6 +180,7 @@ fun MainScreen(
     val partialText by viewModel.partialText.collectAsStateWithLifecycle()
     val translationHistory by viewModel.translationHistory.collectAsStateWithLifecycle()
     val bookmarks by viewModel.bookmarks.collectAsStateWithLifecycle()
+    val pendingLocationImport by viewModel.pendingLocationImport.collectAsStateWithLifecycle()
     val historySearchQuery by viewModel.historySearchQuery.collectAsStateWithLifecycle()
     val playingHistoryEntryId by viewModel.playingHistoryEntryId.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
@@ -609,6 +613,17 @@ fun MainScreen(
             onSave = { name, parentId ->
                 viewModel.bookmarkHistoryEntry(entry, name, parentId)
                 bookmarkTarget = null
+            },
+            onCreateFolder = viewModel::createBookmarkFolder,
+        )
+    }
+    pendingLocationImport?.let { importData ->
+        ImportAmapLocationDialog(
+            importData = importData,
+            folders = bookmarks.filter { it.isFolder },
+            onDismiss = viewModel::dismissLocationImport,
+            onConfirm = { title, source, translated, folderId, folderName ->
+                viewModel.confirmLocationImport(title, source, translated, folderId, folderName)
             },
             onCreateFolder = viewModel::createBookmarkFolder,
         )
@@ -2550,6 +2565,67 @@ private fun FolderHeaderCard(
     }
 }
 
+/** Checks if text contains common Chinese or Latin street, hotel, station, or address keywords. */
+private fun isLikelyAddress(text: String): Boolean {
+    if (text.isBlank()) return false
+    val trimmed = text.trim()
+    val chineseLocationKeywords = listOf(
+        "路", "街", "号", "道", "市", "区", "省", "巷", "弄", "大厦", "酒店", "饭店",
+        "站", "门", "院", "广场", "村", "楼", "桥", "庄", "机场", "地铁", "宾馆", "胡同",
+        "中心", "公园", "大学", "中学", "小学", "医院", "银行", "馆", "城", "商场", "公馆"
+    )
+    if (chineseLocationKeywords.any { trimmed.contains(it) }) return true
+
+    val englishLocationKeywords = listOf(
+        "street", "road", "avenue", "ave", "blvd", "boulevard", "lane", "drive",
+        "st.", "rd.", "hotel", "station", "airport", "subway", "building", "square",
+        "plaza", "hospital", "university", "district", "center", "centre", "tower"
+    )
+    val lower = trimmed.lowercase()
+    return englishLocationKeywords.any { lower.contains(it) }
+}
+
+/** Opens an address in Amap (高德地图) native app, with fallback to web browser and generic geo intent. */
+private fun openInAmap(context: Context, address: String) {
+    if (address.isBlank()) return
+    val encoded = Uri.encode(address.trim())
+
+    // 1. Try Amap native app scheme
+    val amapIntent = Intent(Intent.ACTION_VIEW, Uri.parse("androidamap://poi?sourceApplication=InstantVoiceTranslate&keywords=$encoded")).apply {
+        setPackage("com.autonavi.minimap")
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    try {
+        if (amapIntent.resolveActivity(context.packageManager) != null) {
+            context.startActivity(amapIntent)
+            return
+        }
+    } catch (e: Exception) {
+        // Fall through
+    }
+
+    // 2. Fallback to Amap web search
+    val webAmapIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://uri.amap.com/search?keyword=$encoded")).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    try {
+        context.startActivity(webAmapIntent)
+        return
+    } catch (e: Exception) {
+        // Fall through
+    }
+
+    // 3. Fallback to generic geo URI
+    try {
+        val geoIntent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$encoded")).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(geoIntent)
+    } catch (e: Exception) {
+        Toast.makeText(context, "Could not open map", Toast.LENGTH_SHORT).show()
+    }
+}
+
 @Composable
 private fun PhraseCard(
     phrase: TranslationBookmark,
@@ -2561,7 +2637,13 @@ private fun PhraseCard(
     onMove: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val context = LocalContext.current
     var menuOpen by remember { mutableStateOf(false) }
+
+    val isAddress = isLikelyAddress(phrase.translatedText) || isLikelyAddress(phrase.sourceText) || isLikelyAddress(phrase.name)
+    val addressQuery = if (isLikelyAddress(phrase.translatedText)) phrase.translatedText
+    else if (isLikelyAddress(phrase.sourceText)) phrase.sourceText
+    else phrase.translatedText.ifBlank { phrase.name }
 
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)),
@@ -2619,7 +2701,11 @@ private fun PhraseCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     // Play Audio
                     FilledTonalButton(
                         onClick = onSpeak,
@@ -2629,6 +2715,20 @@ private fun PhraseCard(
                         Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("Speak", style = MaterialTheme.typography.labelSmall)
+                    }
+
+                    // Open in Amap (promoted if detected as address)
+                    if (isAddress) {
+                        FilledTonalButton(
+                            onClick = { openInAmap(context, addressQuery) },
+                            modifier = Modifier.height(32.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                        ) {
+                            Icon(Icons.Default.Place, contentDescription = null, tint = MaterialTheme.colorScheme.onTertiaryContainer, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Amap", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onTertiaryContainer)
+                        }
                     }
 
                     // Show Card
@@ -2654,6 +2754,11 @@ private fun PhraseCard(
                         Icon(Icons.Default.MoreVert, contentDescription = "Phrase options", modifier = Modifier.size(18.dp))
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Open in Amap") },
+                            leadingIcon = { Icon(Icons.Default.Place, contentDescription = null) },
+                            onClick = { menuOpen = false; openInAmap(context, addressQuery) }
+                        )
                         DropdownMenuItem(
                             text = { Text("Edit / Rename") },
                             leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
@@ -2683,6 +2788,11 @@ private fun BookmarkFlashcardDialog(
     onDismiss: () -> Unit,
     onSpeak: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val addressQuery = if (isLikelyAddress(bookmark.translatedText)) bookmark.translatedText
+    else if (isLikelyAddress(bookmark.sourceText)) bookmark.sourceText
+    else bookmark.translatedText.ifBlank { bookmark.name }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
@@ -2730,13 +2840,27 @@ private fun BookmarkFlashcardDialog(
                     }
                 }
 
-                Button(
-                    onClick = onSpeak,
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Speak Translation", fontWeight = FontWeight.Bold)
+                    Button(
+                        onClick = onSpeak,
+                        modifier = Modifier.weight(1f).height(48.dp),
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Speak", fontWeight = FontWeight.Bold)
+                    }
+
+                    OutlinedButton(
+                        onClick = { openInAmap(context, addressQuery) },
+                        modifier = Modifier.weight(1f).height(48.dp),
+                    ) {
+                        Icon(Icons.Default.Place, contentDescription = null)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Open Amap", fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         },
@@ -2926,5 +3050,172 @@ private fun BookmarkMoveDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
         confirmButton = {},
+    )
+}
+
+@Composable
+private fun ImportAmapLocationDialog(
+    importData: ca.rivulet.triptranslate.ui.viewmodel.AmapLocationImport,
+    folders: List<TranslationBookmark>,
+    onDismiss: () -> Unit,
+    onConfirm: (title: String, source: String, translated: String, folderId: Long?, folderName: String) -> Unit,
+    onCreateFolder: (String, Long?) -> Unit,
+) {
+    val context = LocalContext.current
+    var title by remember(importData.placeName, importData.translatedTitle) {
+        mutableStateOf(importData.translatedTitle.ifBlank { importData.placeName })
+    }
+    var sourceText by remember(importData.placeName, importData.address) {
+        val fullChinese = listOf(importData.placeName, importData.address).filter { it.isNotBlank() }.joinToString(", ")
+        mutableStateOf(fullChinese)
+    }
+    var translatedText by remember(importData.translatedTitle, importData.translatedAddress) {
+        val fullTrans = listOf(importData.translatedTitle, importData.translatedAddress).filter { it.isNotBlank() }.joinToString(", ")
+        mutableStateOf(fullTrans)
+    }
+    var selectedFolderId by remember { mutableStateOf<Long?>(null) }
+    var folderName by remember { mutableStateOf("Amap Places") }
+    var showCreateFolderDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(folders) {
+        val amapFolder = folders.firstOrNull { it.name.equals("Amap Places", ignoreCase = true) }
+        if (amapFolder != null && selectedFolderId == null) {
+            selectedFolderId = amapFolder.id
+        }
+    }
+
+    if (showCreateFolderDialog) {
+        CreateFolderDialog(
+            parentId = null,
+            onDismiss = { showCreateFolderDialog = false },
+            onCreate = { newFolderName ->
+                onCreateFolder(newFolderName, null)
+                showCreateFolderDialog = false
+            }
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Place, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Import Amap Location")
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (importData.isTranslating) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Translating location name…", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("Display Title") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedTextField(
+                    value = sourceText,
+                    onValueChange = { sourceText = it },
+                    label = { Text("Original Location (Chinese)") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedTextField(
+                    value = translatedText,
+                    onValueChange = { translatedText = it },
+                    label = { Text("Translated Location (English)") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Text(
+                    "Folder",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FilterChip(
+                        selected = selectedFolderId == null && folderName == "Amap Places",
+                        onClick = {
+                            selectedFolderId = null
+                            folderName = "Amap Places"
+                        },
+                        label = { Text("📁 Amap Places (Auto)") }
+                    )
+                    FilterChip(
+                        selected = selectedFolderId == null && folderName.isBlank(),
+                        onClick = {
+                            selectedFolderId = null
+                            folderName = ""
+                        },
+                        label = { Text("Top Level") }
+                    )
+                    folders.forEach { folder ->
+                        FilterChip(
+                            selected = selectedFolderId == folder.id,
+                            onClick = {
+                                selectedFolderId = folder.id
+                                folderName = ""
+                            },
+                            label = { Text(folder.name) }
+                        )
+                    }
+                }
+
+                if (importData.url.isNotBlank() || sourceText.isNotBlank()) {
+                    OutlinedButton(
+                        onClick = { openInAmap(context, sourceText.ifBlank { importData.placeName }) },
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                    ) {
+                        Icon(Icons.Default.Place, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Preview in Amap")
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onConfirm(title, sourceText, translatedText, selectedFolderId, folderName)
+                },
+                enabled = sourceText.isNotBlank() || title.isNotBlank()
+            ) {
+                Text("Save to Phrasebook")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
     )
 }

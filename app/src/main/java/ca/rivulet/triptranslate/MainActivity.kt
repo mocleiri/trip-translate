@@ -8,6 +8,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import android.content.Intent
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -21,6 +23,7 @@ import ca.rivulet.triptranslate.ui.theme.InstantVoiceTranslateTheme
 import ca.rivulet.triptranslate.ui.viewmodel.MainViewModel
 import ca.rivulet.triptranslate.ui.viewmodel.SettingsViewModel
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.flow.MutableStateFlow
 
 @AndroidEntryPoint
 class MainActivity : AppCompatActivity() {
@@ -29,10 +32,13 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.RequestMultiplePermissions()
     ) { /* results handled in UI */ }
 
+    private val sharedTextState = MutableStateFlow<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestPermissions()
         enableEdgeToEdge()
+        handleIncomingIntent(intent)
 
         setContent {
             val settingsViewModel: SettingsViewModel = hiltViewModel()
@@ -44,6 +50,15 @@ class MainActivity : AppCompatActivity() {
                 NavHost(navController = navController, startDestination = "main") {
                     composable("main") {
                         val mainViewModel: MainViewModel = hiltViewModel()
+                        val sharedText by sharedTextState.collectAsStateWithLifecycle()
+
+                        LaunchedEffect(sharedText) {
+                            sharedText?.let { text ->
+                                mainViewModel.handleIncomingSharedText(text)
+                                sharedTextState.value = null
+                            }
+                        }
+
                         MainScreen(
                             viewModel = mainViewModel,
                             onNavigateToSettings = { navController.navigate("settings") }
@@ -56,6 +71,21 @@ class MainActivity : AppCompatActivity() {
                         )
                     }
                 }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+            val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: intent.getStringExtra(Intent.EXTRA_SUBJECT)
+            if (!text.isNullOrBlank()) {
+                sharedTextState.value = text
             }
         }
     }

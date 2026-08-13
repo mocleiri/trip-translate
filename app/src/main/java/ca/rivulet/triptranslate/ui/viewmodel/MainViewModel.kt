@@ -780,6 +780,98 @@ class MainViewModel @Inject constructor(
         viewModelScope.launch { bookmarkRepository.rename(id, newName.trim()) }
     }
 
+    private val _pendingLocationImport = MutableStateFlow<AmapLocationImport?>(null)
+    val pendingLocationImport: StateFlow<AmapLocationImport?> = _pendingLocationImport.asStateFlow()
+
+    fun handleIncomingSharedText(rawText: String) {
+        if (rawText.isBlank()) return
+        val parsed = parseAmapSharedText(rawText)
+        _pendingLocationImport.value = parsed
+
+        viewModelScope.launch {
+            _pendingLocationImport.value = _pendingLocationImport.value?.copy(isTranslating = true)
+            val textToTranslate = listOf(parsed.placeName, parsed.address).filter { it.isNotBlank() }.joinToString("\n")
+            val hasChinese = textToTranslate.any { it in '\u4e00'..'\u9fa5' }
+            val srcLang = if (hasChinese) "zh" else "en"
+            val tgtLang = if (hasChinese) "en" else "zh"
+
+            val translationResult = runCatching {
+                translator.translate(textToTranslate, srcLang, tgtLang)
+            }.getOrNull()?.cleanOutput?.trim() ?: ""
+
+            val translatedLines = translationResult.lines().map { it.trim() }.filter { it.isNotBlank() }
+            val transTitle = translatedLines.firstOrNull() ?: ""
+            val transAddress = translatedLines.drop(1).joinToString(", ")
+
+            _pendingLocationImport.value = _pendingLocationImport.value?.copy(
+                translatedTitle = transTitle,
+                translatedAddress = transAddress,
+                isTranslating = false
+            )
+        }
+    }
+
+    fun confirmLocationImport(
+        title: String,
+        sourceText: String,
+        translatedText: String,
+        folderId: Long?,
+        folderName: String = "Amap Places"
+    ) {
+        viewModelScope.launch {
+            var targetParentId = folderId
+            if (targetParentId == null && folderName.isNotBlank()) {
+                val currentBookmarks = bookmarkRepository.bookmarks.first()
+                val existingFolder = currentBookmarks.firstOrNull { it.isFolder && it.name.equals(folderName, ignoreCase = true) }
+                targetParentId = existingFolder?.id ?: bookmarkRepository.addFolder(folderName, null)
+            }
+
+            val resolvedName = title.ifBlank { translatedText.ifBlank { sourceText } }
+            bookmarkRepository.addTranslation(
+                name = resolvedName.trim(),
+                parentId = targetParentId,
+                source = sourceText.trim(),
+                translated = translatedText.trim(),
+                sourceLanguage = "zh",
+                targetLanguage = "en",
+            )
+            _pendingLocationImport.value = null
+        }
+    }
+
+    fun dismissLocationImport() {
+        _pendingLocationImport.value = null
+    }
+
+    private fun parseAmapSharedText(raw: String): AmapLocationImport {
+        var text = raw.trim()
+        text = text.replace(Regex("^【高德地图】(我分享了一个地点：|我分享了一个位置：|我分享了一个路线：)?"), "")
+
+        val urlRegex = Regex("https?://[\\w\\.-]+(?:/[\\w\\.-]*)*(?:\\?[\\w\\.&=-]*)?")
+        val urlMatch = urlRegex.find(text)
+        val url = urlMatch?.value ?: ""
+        val textWithoutUrl = text.replace(urlRegex, "").trim()
+
+        var placeName = textWithoutUrl
+        var address = ""
+        if (textWithoutUrl.contains("地址：") || textWithoutUrl.contains("地址:")) {
+            val parts = textWithoutUrl.split(Regex("地址[：:]"), limit = 2)
+            placeName = parts[0].trim().removeSuffix(",").removeSuffix("，")
+            address = parts.getOrNull(1)?.trim() ?: ""
+        } else if (textWithoutUrl.contains("\n")) {
+            val lines = textWithoutUrl.lines().map { it.trim() }.filter { it.isNotBlank() }
+            placeName = lines.firstOrNull() ?: textWithoutUrl
+            address = lines.drop(1).joinToString(", ")
+        }
+
+        return AmapLocationImport(
+            rawText = raw,
+            placeName = placeName.ifBlank { "Shared Location" },
+            address = address,
+            url = url
+        )
+    }
+
     fun updateBookmark(bookmark: TranslationBookmark) = viewModelScope.launch { bookmarkRepository.update(bookmark) }
     fun deleteBookmark(id: Long) = viewModelScope.launch { bookmarkRepository.delete(id) }
 
@@ -854,3 +946,14 @@ class MainViewModel @Inject constructor(
         translationUiState.setError(null)
     }
 }
+
+data class AmapLocationImport(
+    val rawText: String,
+    val placeName: String,
+    val address: String,
+    val url: String,
+    val translatedTitle: String = "",
+    val translatedAddress: String = "",
+    val isTranslating: Boolean = false,
+)
+
