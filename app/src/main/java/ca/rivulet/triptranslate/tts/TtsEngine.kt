@@ -69,8 +69,19 @@ class TtsEngine @Inject constructor(
             val isTlEnglish = tl == "en" || targetLocale.toLanguageTag().lowercase().startsWith("en")
             if (isVlEnglish && isTlEnglish) return true
 
+            val isVlRussian = vl == "ru" || voiceLocale.toLanguageTag().lowercase().startsWith("ru")
+            val isTlRussian = tl == "ru" || targetLocale.toLanguageTag().lowercase().startsWith("ru")
+            if (isVlRussian && isTlRussian) return true
+
             return false
         }
+    }
+
+    enum class TtsVoiceStatus {
+        INSTALLED,
+        MISSING_DATA,
+        NOT_SUPPORTED,
+        UNKNOWN,
     }
 
     data class QueuedUtterance(
@@ -233,6 +244,37 @@ class TtsEngine @Inject constructor(
         }
 
         return listOf(systemDefault) + voiceInfos
+    }
+
+    fun hasOfflineVoice(locale: Locale): Boolean {
+        val engine = tts ?: return false
+        return try {
+            engine.voices?.any { voice ->
+                isMatchingLocale(voice.locale, locale) &&
+                    !voice.isNetworkConnectionRequired &&
+                    !voice.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
+            } == true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    fun checkVoiceStatus(locale: Locale): TtsVoiceStatus {
+        val engine = tts ?: return TtsVoiceStatus.UNKNOWN
+        val available = try {
+            engine.isLanguageAvailable(locale)
+        } catch (e: Exception) {
+            TextToSpeech.LANG_NOT_SUPPORTED
+        }
+        return when {
+            available >= TextToSpeech.LANG_AVAILABLE -> {
+                val hasOffline = hasOfflineVoice(locale)
+                if (hasOffline) TtsVoiceStatus.INSTALLED else TtsVoiceStatus.MISSING_DATA
+            }
+            available == TextToSpeech.LANG_MISSING_DATA -> TtsVoiceStatus.MISSING_DATA
+            available == TextToSpeech.LANG_NOT_SUPPORTED -> TtsVoiceStatus.NOT_SUPPORTED
+            else -> TtsVoiceStatus.UNKNOWN
+        }
     }
 
     private var currentVoiceName: String = ""

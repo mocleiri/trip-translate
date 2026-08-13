@@ -753,6 +753,16 @@ class MainViewModel @Inject constructor(
                     translationUiState.updateTranslated(translated)
                     translationUiState.completeSegment(text.trim(), translated)
                     translationHistoryRepository.save(text.trim(), translated, from, to)
+                    if (current.autoSpeak && translated.isNotBlank()) {
+                        val tgtLocale = if (to.startsWith("ru", ignoreCase = true)) {
+                            Locale.forLanguageTag("ru-RU")
+                        } else if (to.startsWith("zh", ignoreCase = true)) {
+                            Locale.forLanguageTag("zh-CN")
+                        } else {
+                            Locale.US
+                        }
+                        ttsEngine.speak(translated, tgtLocale, current.ttsVoiceFor(to))
+                    }
                 }.onFailure { error -> translationUiState.setError("Translation failed: ${error.message}") }
             } finally {
                 translationUiState.setProcessingImage(false)

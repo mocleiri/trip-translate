@@ -29,6 +29,7 @@ data class AppSettings(
     val ttsVoice: String = "",
     val ttsVoiceEn: String = "",
     val ttsVoiceZh: String = "",
+    val ttsVoiceRu: String = "",
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val showOriginalText: Boolean = true,
     val showPartialText: Boolean = true,
@@ -50,6 +51,11 @@ data class AppSettings(
             lang == "cmn" || lang.startsWith("cmn-") || lang.startsWith("cmn_") -> {
                 if (ttsVoiceZh.isNotBlank()) ttsVoiceZh
                 else if (ttsVoice.isNotBlank() && (ttsVoice.contains("zh", ignoreCase = true) || ttsVoice.contains("cmn", ignoreCase = true))) ttsVoice
+                else ""
+            }
+            lang == "ru" || lang.startsWith("ru-") || lang.startsWith("ru_") -> {
+                if (ttsVoiceRu.isNotBlank()) ttsVoiceRu
+                else if (ttsVoice.isNotBlank() && ttsVoice.contains("ru", ignoreCase = true)) ttsVoice
                 else ""
             }
             lang == "en" || lang.startsWith("en-") || lang.startsWith("en_") -> {
@@ -76,6 +82,7 @@ class SettingsRepository @Inject constructor(
         private val KEY_TTS_VOICE = stringPreferencesKey("tts_voice")
         private val KEY_TTS_VOICE_EN = stringPreferencesKey("tts_voice_en")
         private val KEY_TTS_VOICE_ZH = stringPreferencesKey("tts_voice_zh")
+        private val KEY_TTS_VOICE_RU = stringPreferencesKey("tts_voice_ru")
         private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
         private val KEY_SHOW_ORIGINAL = booleanPreferencesKey("show_original_text")
         private val KEY_SHOW_PARTIAL = booleanPreferencesKey("show_partial_text")
@@ -91,20 +98,24 @@ class SettingsRepository @Inject constructor(
         val legacyVoice = prefs[KEY_TTS_VOICE] ?: ""
         val voiceEn = prefs[KEY_TTS_VOICE_EN] ?: if (legacyVoice.contains("en", ignoreCase = true)) legacyVoice else ""
         val voiceZh = prefs[KEY_TTS_VOICE_ZH] ?: if (legacyVoice.contains("zh", ignoreCase = true) || legacyVoice.contains("cmn", ignoreCase = true)) legacyVoice else ""
+        val voiceRu = prefs[KEY_TTS_VOICE_RU] ?: if (legacyVoice.contains("ru", ignoreCase = true)) legacyVoice else ""
+        val rawTarget = prefs[KEY_TARGET_LANG] ?: "zh"
+        val resolvedTarget = if (rawTarget.startsWith("ru", ignoreCase = true)) "ru" else "zh"
 
         AppSettings(
             audioSource = prefs[KEY_AUDIO_SOURCE]?.let {
                 try { AudioCaptureManager.Source.valueOf(it) }
                 catch (_: Exception) { AudioCaptureManager.Source.MICROPHONE }
             } ?: AudioCaptureManager.Source.MICROPHONE,
-            sourceLanguage = if (prefs[KEY_SOURCE_LANG] == "zh") "zh" else "en",
-            targetLanguage = if (prefs[KEY_SOURCE_LANG] == "zh") "en" else "zh",
+            sourceLanguage = "en",
+            targetLanguage = resolvedTarget,
             ttsSpeed = prefs[KEY_TTS_SPEED] ?: 1.0f,
             ttsPitch = prefs[KEY_TTS_PITCH] ?: 1.0f,
             ttsVolume = prefs[KEY_TTS_VOLUME] ?: 1.0f,
             ttsVoice = legacyVoice,
             ttsVoiceEn = voiceEn,
             ttsVoiceZh = voiceZh,
+            ttsVoiceRu = voiceRu,
             themeMode = prefs[KEY_THEME_MODE]?.let {
                 try { ThemeMode.valueOf(it) }
                 catch (_: Exception) { ThemeMode.SYSTEM }
@@ -125,11 +136,15 @@ class SettingsRepository @Inject constructor(
     }
 
     suspend fun updateSourceLanguage(lang: String) {
-        context.dataStore.edit { it[KEY_SOURCE_LANG] = lang }
+        context.dataStore.edit { it[KEY_SOURCE_LANG] = "en" }
     }
 
     suspend fun updateTargetLanguage(lang: String) {
-        context.dataStore.edit { it[KEY_TARGET_LANG] = lang }
+        val target = if (lang.startsWith("ru", ignoreCase = true)) "ru" else "zh"
+        context.dataStore.edit {
+            it[KEY_TARGET_LANG] = target
+            it[KEY_SOURCE_LANG] = "en"
+        }
     }
 
     suspend fun updateTtsSpeed(speed: Float) {
@@ -156,12 +171,18 @@ class SettingsRepository @Inject constructor(
         context.dataStore.edit { it[KEY_TTS_VOICE_ZH] = voice }
     }
 
+    suspend fun updateTtsVoiceRu(voice: String) {
+        context.dataStore.edit { it[KEY_TTS_VOICE_RU] = voice }
+    }
+
     suspend fun updateTtsVoiceForLanguage(language: String, voice: String) {
         val lang = language.lowercase()
         if (lang == "zh" || lang.startsWith("zh-") || lang.startsWith("zh_") ||
             lang == "cmn" || lang.startsWith("cmn-") || lang.startsWith("cmn_")
         ) {
             updateTtsVoiceZh(voice)
+        } else if (lang == "ru" || lang.startsWith("ru-") || lang.startsWith("ru_")) {
+            updateTtsVoiceRu(voice)
         } else if (lang == "en" || lang.startsWith("en-") || lang.startsWith("en_")) {
             updateTtsVoiceEn(voice)
         } else {

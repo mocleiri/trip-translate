@@ -17,6 +17,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -93,6 +94,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
@@ -134,6 +136,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -196,7 +199,7 @@ fun MainScreen(
     var currentMode by remember { mutableStateOf(MainViewMode.STREAM) }
     var showBookmarks by remember { mutableStateOf(false) }
     var bookmarkTarget by remember { mutableStateOf<TranslationHistoryEntry?>(null) }
-    var showTypedTranslation by remember { mutableStateOf(false) }
+    var typedTranslationRequest by remember { mutableStateOf<TypedTranslationRequest?>(null) }
     val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
 
     val mediaProjectionLauncher = rememberLauncherForActivityResult(
@@ -370,40 +373,8 @@ fun MainScreen(
                 }
             }
 
-            // Compact Model Download / Initialization Banner (Only when not ready)
+            // Minimal model download/loading indicator (Full controls are in Settings)
             when (val status = modelStatus) {
-                is ModelStatus.NotDownloaded -> {
-                    val profile = status.profile ?: ModelProfile.STANDARD
-                    val downloadLabel = if (profile.isMlKit) {
-                        "Download Google ML Kit (~30 MB)"
-                    } else {
-                        "Download Hy-MT2 (~1.15 GB)"
-                    }
-                    val description = if (profile.isMlKit) {
-                        "Offline model not downloaded (Google ML Kit)"
-                    } else {
-                        "Offline model not downloaded (High Quality LLM)"
-                    }
-                    Card(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                description,
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.weight(1f),
-                            )
-                            FilledTonalButton(onClick = { viewModel.downloadModel() }) {
-                                Text(downloadLabel, style = MaterialTheme.typography.labelSmall)
-                            }
-                        }
-                    }
-                }
                 is ModelStatus.Downloading -> {
                     val profileName = status.profile?.displayName ?: "translation model"
                     Card(
@@ -438,27 +409,6 @@ fun MainScreen(
                         }
                     }
                 }
-                is ModelStatus.Error -> {
-                    Card(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                "Model error: ${status.message}",
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.weight(1f),
-                            )
-                            FilledTonalButton(onClick = { viewModel.downloadModel() }) {
-                                Text("Retry", style = MaterialTheme.typography.labelSmall)
-                            }
-                        }
-                    }
-                }
                 ModelStatus.Ready -> {
                     if (!isTranslationModelLoaded) {
                         FilledTonalButton(
@@ -476,6 +426,7 @@ fun MainScreen(
                         }
                     }
                 }
+                else -> { /* NotDownloaded or Error handled in Settings */ }
             }
 
             Spacer(modifier = Modifier.height(4.dp))
@@ -515,7 +466,7 @@ fun MainScreen(
                             },
                             onPickPhoto = { imagePickerLauncher.launch("image/*") },
                             onTakePhoto = { launchCamera() },
-                            onTypeText = { showTypedTranslation = true },
+                            onTypeText = { typedTranslationRequest = TypedTranslationRequest(settings.sourceLanguage, settings.targetLanguage) },
                         )
                     }
 
@@ -564,7 +515,7 @@ fun MainScreen(
                                 faceToFaceTopLang = newTop
                                 viewModel.setLanguageDirection(source = newBottom, target = newTop)
                             },
-                            onTypeText = { showTypedTranslation = true },
+                            onTypeText = { from, to -> typedTranslationRequest = TypedTranslationRequest(from, to) },
                         )
                     }
 
@@ -654,14 +605,17 @@ fun MainScreen(
             onDelete = viewModel::deleteBookmark,
         )
     }
-    if (showTypedTranslation) {
+    typedTranslationRequest?.let { request ->
         TypedTranslationDialog(
-            sourceLanguage = settings.sourceLanguage,
-            onDismiss = { showTypedTranslation = false },
-            onTranslate = { viewModel.translateTypedText(it); showTypedTranslation = false },
+            sourceLanguage = request.sourceLanguage,
+            targetLanguage = request.targetLanguage,
+            onDismiss = { typedTranslationRequest = null },
+            onTranslate = { text, from, to -> viewModel.translateTypedText(text, from, to); typedTranslationRequest = null },
         )
     }
 }
+
+private data class TypedTranslationRequest(val sourceLanguage: String, val targetLanguage: String)
 
 /** Mode 1: Maximized Stream Mode with Floating Bottom Action Dock. */
 @Composable
@@ -839,8 +793,12 @@ private fun FaceToFaceModeContent(
     onStartSpeakTop: () -> Unit,
     onStartSpeakBottom: () -> Unit,
     onSwapDirection: () -> Unit,
-    onTypeText: () -> Unit,
+    onTypeText: (String, String) -> Unit,
 ) {
+    // Room queries order by createdAtEpochMs DESC (index 0 is newest).
+    // Chronological order (reversed) ensures lastOrNull() is the newest turn.
+    val chronologicalHistory = remember(history) { history.reversed() }
+
     val latestPending = pendingSegments.lastOrNull()
     val hasActiveSpeech = isRunning && (partialText.isNotBlank() || latestPending != null)
 
@@ -859,15 +817,15 @@ private fun FaceToFaceModeContent(
     }
 
     // Independent browsing history indices for Top and Bottom cards.
-    // null means "Latest / Live turn". 0 until history.size means a specific historical turn.
-    var topHistoryIndex by rememberSaveable(history.size) { mutableStateOf<Int?>(null) }
-    var bottomHistoryIndex by rememberSaveable(history.size) { mutableStateOf<Int?>(null) }
+    // null means "Latest / Live turn" (chronologicalHistory.lastOrNull()).
+    var topHistoryIndex by rememberSaveable(chronologicalHistory.size) { mutableStateOf<Int?>(null) }
+    var bottomHistoryIndex by rememberSaveable(chronologicalHistory.size) { mutableStateOf<Int?>(null) }
 
-    val safeTopIndex = topHistoryIndex?.takeIf { it in history.indices }
-    val safeBottomIndex = bottomHistoryIndex?.takeIf { it in history.indices }
+    val safeTopIndex = topHistoryIndex?.takeIf { it in chronologicalHistory.indices }
+    val safeBottomIndex = bottomHistoryIndex?.takeIf { it in chronologicalHistory.indices }
 
-    val topSelectedEntry = safeTopIndex?.let { history[it] } ?: history.lastOrNull()
-    val bottomSelectedEntry = safeBottomIndex?.let { history[it] } ?: history.lastOrNull()
+    val topSelectedEntry = safeTopIndex?.let { chronologicalHistory[it] } ?: chronologicalHistory.lastOrNull()
+    val bottomSelectedEntry = safeBottomIndex?.let { chronologicalHistory[it] } ?: chronologicalHistory.lastOrNull()
 
     // Replay from Top card: speaks the translation in bottomLang to the bottom person and updates bottom card
     val handleReplayFromTop: () -> Unit = {
@@ -878,7 +836,7 @@ private fun FaceToFaceModeContent(
             } else {
                 entry.translatedText
             }
-            val entryIdx = history.indexOfFirst { it.id == entry.id }
+            val entryIdx = chronologicalHistory.indexOfFirst { it.id == entry.id }
             if (entryIdx != -1) {
                 bottomHistoryIndex = entryIdx
             }
@@ -895,7 +853,7 @@ private fun FaceToFaceModeContent(
             } else {
                 entry.translatedText
             }
-            val entryIdx = history.indexOfFirst { it.id == entry.id }
+            val entryIdx = chronologicalHistory.indexOfFirst { it.id == entry.id }
             if (entryIdx != -1) {
                 topHistoryIndex = entryIdx
             }
@@ -910,7 +868,7 @@ private fun FaceToFaceModeContent(
             cardColor = MaterialTheme.colorScheme.secondaryContainer,
             contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
             buttonColor = MaterialTheme.colorScheme.secondary,
-            history = history,
+            history = chronologicalHistory,
             historyIndex = safeTopIndex,
             onHistoryIndexChanged = { topHistoryIndex = it },
             liveText = topLiveText,
@@ -918,6 +876,7 @@ private fun FaceToFaceModeContent(
             isOtherCardSpeaking = hasActiveSpeech && activeSourceLang.equals(bottomLang, ignoreCase = true),
             onStartStopSpeak = onStartSpeakTop,
             onReplay = handleReplayFromTop,
+            onTypeText = { onTypeText(topLang, bottomLang) },
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
@@ -940,9 +899,6 @@ private fun FaceToFaceModeContent(
                     tint = MaterialTheme.colorScheme.primary,
                 )
             }
-            IconButton(onClick = onTypeText) {
-                Icon(Icons.Default.Edit, contentDescription = "Type text to translate")
-            }
             HorizontalDivider(modifier = Modifier.weight(1f))
         }
 
@@ -952,7 +908,7 @@ private fun FaceToFaceModeContent(
             cardColor = MaterialTheme.colorScheme.surfaceVariant,
             contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             buttonColor = MaterialTheme.colorScheme.primary,
-            history = history,
+            history = chronologicalHistory,
             historyIndex = safeBottomIndex,
             onHistoryIndexChanged = { bottomHistoryIndex = it },
             liveText = bottomLiveText,
@@ -960,6 +916,7 @@ private fun FaceToFaceModeContent(
             isOtherCardSpeaking = hasActiveSpeech && activeSourceLang.equals(topLang, ignoreCase = true),
             onStartStopSpeak = onStartSpeakBottom,
             onReplay = handleReplayFromBottom,
+            onTypeText = { onTypeText(bottomLang, topLang) },
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
@@ -983,6 +940,7 @@ private fun FaceToFaceCard(
     isOtherCardSpeaking: Boolean,
     onStartStopSpeak: () -> Unit,
     onReplay: () -> Unit,
+    onTypeText: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val selectedEntry = historyIndex?.let { history.getOrNull(it) } ?: history.lastOrNull()
@@ -1131,41 +1089,61 @@ private fun FaceToFaceCard(
                     .padding(vertical = 8.dp)
             ) { targetText ->
                 val textScrollState = rememberScrollState()
-                Text(
-                    text = targetText,
-                    style = MaterialTheme.typography.headlineMedium.copy(fontSize = 24.sp),
-                    fontWeight = FontWeight.Bold,
-                    color = contentColor,
-                    textAlign = TextAlign.Start,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(textScrollState),
-                )
+                SelectionContainer {
+                    Text(
+                        text = targetText,
+                        style = MaterialTheme.typography.headlineMedium.copy(fontSize = 24.sp),
+                        fontWeight = FontWeight.Bold,
+                        color = contentColor,
+                        textAlign = TextAlign.Start,
+                        modifier = Modifier.fillMaxWidth().verticalScroll(textScrollState),
+                    )
+                }
             }
 
-            // Action Button (Speak / Stop)
-            Button(
-                onClick = onStartStopSpeak,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isThisCardSpeaking) MaterialTheme.colorScheme.error else buttonColor
-                )
+            // Action Row: Speak / Stop Button + optional Edit / Keyboard / Pencil button
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(
-                    if (isThisCardSpeaking) Icons.Default.Stop else Icons.Default.Mic,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    if (isThisCardSpeaking) LanguageUtils.stopLabel(language) else LanguageUtils.speakLabel(language),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                )
+                Button(
+                    onClick = onStartStopSpeak,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isThisCardSpeaking) MaterialTheme.colorScheme.error else buttonColor
+                    )
+                ) {
+                    Icon(
+                        if (isThisCardSpeaking) Icons.Default.Stop else Icons.Default.Mic,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        if (isThisCardSpeaking) LanguageUtils.stopLabel(language) else LanguageUtils.speakLabel(language),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+
+                if (onTypeText != null) {
+                    FilledTonalIconButton(
+                        onClick = onTypeText,
+                        modifier = Modifier.size(48.dp),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Edit,
+                            contentDescription = "Type text to translate",
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
             }
         }
     }
@@ -2065,26 +2043,63 @@ private fun HistoryEntry(
 @Composable
 private fun TypedTranslationDialog(
     sourceLanguage: String,
+    targetLanguage: String,
     onDismiss: () -> Unit,
-    onTranslate: (String) -> Unit,
+    onTranslate: (String, String, String) -> Unit,
 ) {
-    var text by remember { mutableStateOf("") }
+    val clipboard = LocalClipboardManager.current
+    val initialClipboardText = remember { clipboard.getText()?.text.orEmpty() }
+    var text by remember { mutableStateOf(initialClipboardText) }
+    var detectedSource by remember { mutableStateOf(detectTypedLanguage(initialClipboardText, sourceLanguage)) }
+    var automaticDetection by remember { mutableStateOf(true) }
+    val detectedTarget = if (detectedSource.startsWith("zh", ignoreCase = true)) "en" else "zh"
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Type ${LanguageUtils.displayName(sourceLanguage)} text") },
+        title = { Text("Type or paste text") },
         text = {
-            OutlinedTextField(
-                value = text,
-                onValueChange = { text = it },
-                label = { Text("Text to translate") },
-                minLines = 3,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Column {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = {
+                        text = it
+                        if (automaticDetection) detectedSource = detectTypedLanguage(it, sourceLanguage)
+                    },
+                    label = { Text("Text to translate") },
+                    minLines = 3,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        "${LanguageUtils.displayName(detectedSource)} → ${LanguageUtils.displayName(detectedTarget)}",
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                    IconButton(onClick = {
+                        automaticDetection = false
+                        detectedSource = if (detectedSource.startsWith("zh", true)) "en" else "zh"
+                    }) {
+                        Icon(Icons.Default.SwapHoriz, contentDescription = "Switch translation direction")
+                    }
+                }
+                Text(
+                    if (automaticDetection) "Language detected automatically" else "Direction selected manually",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         },
-        confirmButton = { TextButton(onClick = { onTranslate(text) }, enabled = text.isNotBlank()) { Text("Translate") } },
+        confirmButton = { TextButton(onClick = { onTranslate(text, detectedSource, detectedTarget) }, enabled = text.isNotBlank()) { Text("Translate") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
+
+private fun detectTypedLanguage(text: String, fallback: String): String =
+    if (text.any { it.code in 0x3400..0x9FFF || it.code in 0xF900..0xFAFF }) "zh" else fallback
 
 /** Smart Save dialog for bookmarking a translation from history. */
 @Composable

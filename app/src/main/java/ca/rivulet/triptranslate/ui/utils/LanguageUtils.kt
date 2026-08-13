@@ -2,13 +2,19 @@ package ca.rivulet.triptranslate.ui.utils
 
 object LanguageUtils {
 
+    val targetLanguages: List<Pair<String, String>> = listOf(
+        "zh" to "Chinese",
+        "ru" to "Russian",
+    )
+
     val sourceLanguages: List<Pair<String, String>> = listOf(
         "en" to "English",
         "zh" to "Chinese",
+        "ru" to "Russian",
     )
 
     private val allNames: Map<String, String> =
-        sourceLanguages.toMap()
+        (sourceLanguages + targetLanguages).toMap()
 
     fun displayName(code: String): String = allNames[code] ?: code.uppercase()
 

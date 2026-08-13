@@ -1,16 +1,19 @@
 package ca.rivulet.triptranslate.ui.viewmodel
 
+import android.content.Context
+import android.content.Intent
+import android.provider.Settings
+import android.speech.tts.TextToSpeech
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import ca.rivulet.triptranslate.data.AppSettings
 import ca.rivulet.triptranslate.data.SettingsRepository
-import ca.rivulet.triptranslate.tts.TtsEngine
-import ca.rivulet.triptranslate.ui.theme.ThemeMode
-import android.content.Context
 import ca.rivulet.triptranslate.translation.HyMt2ModelManager
 import ca.rivulet.triptranslate.translation.ModelProfile
-import dagger.hilt.android.qualifiers.ApplicationContext
+import ca.rivulet.triptranslate.tts.TtsEngine
+import ca.rivulet.triptranslate.ui.theme.ThemeMode
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -50,27 +53,15 @@ class SettingsViewModel @Inject constructor(
         listOf(TtsEngine.TtsVoiceInfo(id = "", displayName = "System Default", locale = "en-US"))
     )
 
-    val availableVoicesZh: StateFlow<List<TtsEngine.TtsVoiceInfo>> = combine(
-        settings,
-        ttsEngine.isInitialized
-    ) { _, isInitialized ->
-        val locale = Locale.forLanguageTag("zh-CN")
-        if (isInitialized) {
-            ttsEngine.getAvailableVoices(locale)
-        } else {
-            listOf(TtsEngine.TtsVoiceInfo(id = "", displayName = "System Default", locale = "zh-CN"))
-        }
-    }.stateIn(
-        viewModelScope,
-        SharingStarted.Eagerly,
-        listOf(TtsEngine.TtsVoiceInfo(id = "", displayName = "System Default", locale = "zh-CN"))
-    )
-
-    val availableVoices: StateFlow<List<TtsEngine.TtsVoiceInfo>> = combine(
+    val availableVoicesTarget: StateFlow<List<TtsEngine.TtsVoiceInfo>> = combine(
         settings,
         ttsEngine.isInitialized
     ) { currentSettings, isInitialized ->
-        val locale = Locale.forLanguageTag(currentSettings.targetLanguage)
+        val locale = if (currentSettings.targetLanguage.startsWith("ru", ignoreCase = true)) {
+            Locale.forLanguageTag("ru-RU")
+        } else {
+            Locale.forLanguageTag("zh-CN")
+        }
         if (isInitialized) {
             ttsEngine.getAvailableVoices(locale)
         } else {
@@ -79,15 +70,34 @@ class SettingsViewModel @Inject constructor(
     }.stateIn(
         viewModelScope,
         SharingStarted.Eagerly,
-        listOf(TtsEngine.TtsVoiceInfo(id = "", displayName = "System Default", locale = "en"))
+        listOf(TtsEngine.TtsVoiceInfo(id = "", displayName = "System Default", locale = "zh-CN"))
     )
 
-    fun updateTtsVoice(voice: String) {
+    val ttsStatusEn: StateFlow<TtsEngine.TtsVoiceStatus> = combine(
+        settings,
+        ttsEngine.isInitialized
+    ) { _, isInitialized ->
+        if (isInitialized) ttsEngine.checkVoiceStatus(Locale.US)
+        else TtsEngine.TtsVoiceStatus.UNKNOWN
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, TtsEngine.TtsVoiceStatus.UNKNOWN)
+
+    val ttsStatusTarget: StateFlow<TtsEngine.TtsVoiceStatus> = combine(
+        settings,
+        ttsEngine.isInitialized
+    ) { currentSettings, isInitialized ->
+        val locale = if (currentSettings.targetLanguage.startsWith("ru", ignoreCase = true)) {
+            Locale.forLanguageTag("ru-RU")
+        } else {
+            Locale.forLanguageTag("zh-CN")
+        }
+        if (isInitialized) ttsEngine.checkVoiceStatus(locale)
+        else TtsEngine.TtsVoiceStatus.UNKNOWN
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, TtsEngine.TtsVoiceStatus.UNKNOWN)
+
+    fun updateTargetLanguage(lang: String) {
         viewModelScope.launch {
-            val targetLang = settings.value.targetLanguage
-            settingsRepository.updateTtsVoiceForLanguage(targetLang, voice)
-            val locale = Locale.forLanguageTag(targetLang)
-            ttsEngine.setVoiceByName(voice, locale)
+            val normalized = if (lang.startsWith("ru", ignoreCase = true)) "ru" else "zh"
+            settingsRepository.updateTargetLanguage(normalized)
         }
     }
 
@@ -98,29 +108,37 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun updateTtsVoiceZh(voice: String) {
+    fun updateTtsVoiceTarget(voice: String) {
         viewModelScope.launch {
-            settingsRepository.updateTtsVoiceZh(voice)
-            ttsEngine.setVoiceByName(voice, Locale.forLanguageTag("zh-CN"))
+            val tgt = settings.value.targetLanguage
+            val locale = if (tgt.startsWith("ru", ignoreCase = true)) Locale.forLanguageTag("ru-RU") else Locale.forLanguageTag("zh-CN")
+            settingsRepository.updateTtsVoiceForLanguage(tgt, voice)
+            ttsEngine.setVoiceByName(voice, locale)
         }
     }
 
-    fun previewTtsVoice(customSample: String? = null) {
+    fun previewVoiceEn(customSample: String? = null) {
         val current = settings.value
-        previewVoice(current.targetLanguage, customSample)
+        val sample = customSample ?: "Hello, this is a test of the English speech synthesis voice."
+        val locale = Locale.US
+        val voiceName = current.ttsVoiceFor("en")
+        preview(sample, locale, voiceName, current)
     }
 
-    fun previewVoice(language: String, customSample: String? = null) {
+    fun previewVoiceTarget(customSample: String? = null) {
         val current = settings.value
-        val isZh = language.startsWith("zh", ignoreCase = true) || language.startsWith("cmn", ignoreCase = true)
-        val locale = if (isZh) Locale.forLanguageTag("zh-CN") else Locale.US
-        val voiceName = current.ttsVoiceFor(if (isZh) "zh" else "en")
-        val sampleText = customSample ?: if (isZh) {
-            "你好，这是中文语音测试。"
+        val isRu = current.targetLanguage.startsWith("ru", ignoreCase = true)
+        val locale = if (isRu) Locale.forLanguageTag("ru-RU") else Locale.forLanguageTag("zh-CN")
+        val sample = customSample ?: if (isRu) {
+            "Здравствуйте, это проверка синтеза русской речи."
         } else {
-            "Hello, this is a test of the English speech synthesis voice."
+            "你好，这是中文语音合成测试。"
         }
+        val voiceName = current.ttsVoiceFor(if (isRu) "ru" else "zh")
+        preview(sample, locale, voiceName, current)
+    }
 
+    private fun preview(sampleText: String, locale: Locale, voiceName: String, current: AppSettings) {
         if (!ttsEngine.isInitialized.value) {
             ttsEngine.initialize(locale) {
                 ttsEngine.preview(
@@ -144,6 +162,39 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun openSystemTtsSettings(ctx: Context) {
+        try {
+            val intent = Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            ctx.startActivity(intent)
+        } catch (_: Exception) {
+            try {
+                val intent = Intent("com.android.settings.TTS_SETTINGS").apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+                ctx.startActivity(intent)
+            } catch (_: Exception) {
+                val intent = Intent(Settings.ACTION_SETTINGS).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+                ctx.startActivity(intent)
+            }
+        }
+    }
+
+    fun downloadModel() {
+        viewModelScope.launch {
+            modelManager.downloadIfNeeded()
+        }
+    }
+
+    fun deleteDownloadedModels() {
+        viewModelScope.launch {
+            modelManager.delete()
+        }
+    }
+
     fun updateTtsSpeed(speed: Float) {
         viewModelScope.launch { settingsRepository.updateTtsSpeed(speed) }
     }
@@ -156,36 +207,8 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { settingsRepository.updateTtsVolume(volume) }
     }
 
-    fun updateThemeMode(mode: ThemeMode) {
-        viewModelScope.launch { settingsRepository.updateThemeMode(mode) }
-    }
-
-    fun updateShowOriginalText(show: Boolean) {
-        viewModelScope.launch { settingsRepository.updateShowOriginalText(show) }
-    }
-
-    fun updateShowPartialText(show: Boolean) {
-        viewModelScope.launch { settingsRepository.updateShowPartialText(show) }
-    }
-
     fun updateAutoSpeak(auto: Boolean) {
         viewModelScope.launch { settingsRepository.updateAutoSpeak(auto) }
-    }
-
-    fun updateSourceLanguage(lang: String) {
-        viewModelScope.launch {
-            val normalized = if (lang == "zh") "zh" else "en"
-            settingsRepository.updateSourceLanguage(normalized)
-            settingsRepository.updateTargetLanguage(if (normalized == "en") "zh" else "en")
-        }
-    }
-
-    fun updateTargetLanguage(lang: String) {
-        viewModelScope.launch {
-            val normalized = if (lang == "zh") "zh" else "en"
-            settingsRepository.updateTargetLanguage(normalized)
-            settingsRepository.updateSourceLanguage(if (normalized == "en") "zh" else "en")
-        }
     }
 
     fun updateMuteMicDuringTts(mute: Boolean) {
@@ -194,6 +217,10 @@ class SettingsViewModel @Inject constructor(
 
     fun updateDuckAudio(enabled: Boolean) {
         viewModelScope.launch { settingsRepository.updateDuckAudio(enabled) }
+    }
+
+    fun updateThemeMode(mode: ThemeMode) {
+        viewModelScope.launch { settingsRepository.updateThemeMode(mode) }
     }
 
     fun updateAudioDiagnostics(enabled: Boolean) {
@@ -207,19 +234,6 @@ class SettingsViewModel @Inject constructor(
     fun updateModelProfile(profile: String) {
         viewModelScope.launch {
             settingsRepository.updateModelProfile(profile)
-            // Download the small offline language packs as soon as Compact is selected.
-            // Large LLM downloads deliberately remain opt-in from the main screen.
-            if (ModelProfile.fromId(profile).isMlKit) {
-                try {
-                    modelManager.downloadIfNeeded()
-                } catch (_: Exception) {
-                    // The main screen exposes the retry state and error message.
-                }
-            }
         }
-    }
-
-    fun deleteDownloadedModels() {
-        viewModelScope.launch { modelManager.delete() }
     }
 }

@@ -3,7 +3,6 @@ package ca.rivulet.triptranslate.ui.screens
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,27 +11,40 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ExposedDropdownMenuAnchorType
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -46,27 +58,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
-import androidx.core.os.LocaleListCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ca.rivulet.triptranslate.BuildConfig
 import ca.rivulet.triptranslate.R
-import ca.rivulet.triptranslate.ui.theme.ThemeMode
-import ca.rivulet.triptranslate.ui.utils.LanguageUtils
-import ca.rivulet.triptranslate.ui.viewmodel.SettingsViewModel
-
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Surface
-import androidx.compose.ui.text.font.FontWeight
 import ca.rivulet.triptranslate.translation.HyMt2ModelManager
 import ca.rivulet.triptranslate.translation.ModelProfile
 import ca.rivulet.triptranslate.tts.TtsEngine
+import ca.rivulet.triptranslate.ui.theme.ThemeMode
+import ca.rivulet.triptranslate.ui.utils.LanguageUtils
+import ca.rivulet.triptranslate.ui.viewmodel.SettingsViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -74,9 +77,13 @@ fun SettingsScreen(
     viewModel: SettingsViewModel,
     onBack: () -> Unit,
 ) {
+    val context = LocalContext.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val availableVoicesEn by viewModel.availableVoicesEn.collectAsStateWithLifecycle()
-    val availableVoicesZh by viewModel.availableVoicesZh.collectAsStateWithLifecycle()
+    val availableVoicesTarget by viewModel.availableVoicesTarget.collectAsStateWithLifecycle()
+    val ttsStatusEn by viewModel.ttsStatusEn.collectAsStateWithLifecycle()
+    val ttsStatusTarget by viewModel.ttsStatusTarget.collectAsStateWithLifecycle()
+    val modelStatus by viewModel.modelStatus.collectAsStateWithLifecycle()
 
     Scaffold(
         topBar = {
@@ -97,55 +104,62 @@ fun SettingsScreen(
                 .padding(horizontal = 16.dp)
                 .verticalScroll(rememberScrollState())
         ) {
-            // App Language
-            SectionHeader(stringResource(R.string.section_app_language))
-            AppLanguageSelector()
+            // 1. Language settings (Always English <-> Chinese or Russian)
+            SectionHeader("Translation Language")
+
+            LanguageDropdown(
+                label = "Target Language (translates with English)",
+                selected = settings.targetLanguage,
+                languages = LanguageUtils.targetLanguages,
+                onSelect = { viewModel.updateTargetLanguage(it) }
+            )
+
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Speech and text translate bidirectionally between English and ${LanguageUtils.displayName(settings.targetLanguage)}.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 16.dp))
 
-            // Language settings
-            SectionHeader(stringResource(R.string.section_languages))
+            // 2. TTS Voice & Speech Synthesis settings
+            SectionHeader(stringResource(R.string.section_tts))
 
-            LanguageDropdown(
-                label = stringResource(R.string.label_source_language),
-                selected = settings.sourceLanguage,
-                languages = LanguageUtils.sourceLanguages,
-                onSelect = { viewModel.updateSourceLanguage(it) }
+            val targetLangName = if (settings.targetLanguage.startsWith("ru", ignoreCase = true)) "Russian" else "Chinese"
+
+            VoiceStatusCard(
+                languageName = "English",
+                status = ttsStatusEn,
+                selectedVoice = settings.ttsVoiceFor("en"),
+                voices = availableVoicesEn,
+                onSelect = { viewModel.updateTtsVoiceEn(it) },
+                onPreview = { viewModel.previewVoiceEn() }
             )
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            LanguageDropdown(
-                label = stringResource(R.string.label_target_language),
-                selected = settings.targetLanguage,
-                languages = LanguageUtils.sourceLanguages,
-                onSelect = { viewModel.updateTargetLanguage(it) }
+            VoiceStatusCard(
+                languageName = targetLangName,
+                status = ttsStatusTarget,
+                selectedVoice = settings.ttsVoiceFor(settings.targetLanguage),
+                voices = availableVoicesTarget,
+                onSelect = { viewModel.updateTtsVoiceTarget(it) },
+                onPreview = { viewModel.previewVoiceTarget() }
             )
 
-            HorizontalDivider(modifier = Modifier.padding(vertical = 16.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
-            // TTS settings
-            SectionHeader(stringResource(R.string.section_tts))
+            OutlinedButton(
+                onClick = { viewModel.openSystemTtsSettings(context) },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Install / Download Voices in System Settings")
+            }
 
-            VoiceSelector(
-                label = stringResource(R.string.label_tts_voice_en),
-                selectedVoice = settings.ttsVoiceFor("en"),
-                voices = availableVoicesEn,
-                onSelect = { viewModel.updateTtsVoiceEn(it) },
-                onPreview = { viewModel.previewVoice("en") },
-            )
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            VoiceSelector(
-                label = stringResource(R.string.label_tts_voice_zh),
-                selectedVoice = settings.ttsVoiceFor("zh"),
-                voices = availableVoicesZh,
-                onSelect = { viewModel.updateTtsVoiceZh(it) },
-                onPreview = { viewModel.previewVoice("zh") },
-            )
-
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             SliderSetting(
                 label = stringResource(R.string.label_speech_speed),
@@ -190,24 +204,7 @@ fun SettingsScreen(
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 16.dp))
 
-            // Display settings
-            SectionHeader(stringResource(R.string.section_display))
-
-            SwitchSetting(
-                label = stringResource(R.string.label_show_original_text),
-                checked = settings.showOriginalText,
-                onCheckedChange = { viewModel.updateShowOriginalText(it) }
-            )
-
-            SwitchSetting(
-                label = stringResource(R.string.label_show_partial_asr),
-                checked = settings.showPartialText,
-                onCheckedChange = { viewModel.updateShowPartialText(it) }
-            )
-
-            HorizontalDivider(modifier = Modifier.padding(vertical = 16.dp))
-
-            // Theme
+            // 3. Theme
             SectionHeader(stringResource(R.string.section_theme))
             ThemeSelector(
                 selected = settings.themeMode,
@@ -216,19 +213,21 @@ fun SettingsScreen(
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 16.dp))
 
-            // Offline Translation Model
+            // 4. Offline Translation Model
             SectionHeader("Offline Translation Model")
             ModelProfileSetting(
                 selectedProfile = settings.modelProfile,
                 optimalProfile = viewModel.optimalProfile,
                 isLowRam = viewModel.isLowRamDevice,
+                modelStatus = modelStatus,
                 onSelect = { viewModel.updateModelProfile(it) },
+                onDownload = { viewModel.downloadModel() },
                 onDelete = { viewModel.deleteDownloadedModels() }
             )
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 16.dp))
 
-            // Diagnostics
+            // 5. Diagnostics
             SectionHeader(stringResource(R.string.section_diagnostics))
 
             SwitchSetting(
@@ -238,7 +237,6 @@ fun SettingsScreen(
             )
 
             if (settings.audioDiagnostics) {
-                val context = LocalContext.current
                 val dirPickerLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.OpenDocumentTree()
                 ) { uri ->
@@ -272,10 +270,8 @@ fun SettingsScreen(
                     }
                 }
 
-                // Show selected path
-                val context2 = LocalContext.current
                 val displayPath = if (settings.diagOutputDir.isBlank()) {
-                    stringResource(R.string.diag_default_path, context2.packageName)
+                    stringResource(R.string.diag_default_path, context.packageName)
                 } else {
                     val decoded = settings.diagOutputDir.toUri().lastPathSegment
                         ?.replace("primary:", "/storage/emulated/0/")
@@ -292,7 +288,7 @@ fun SettingsScreen(
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 16.dp))
 
-            // About
+            // 6. About
             SectionHeader(stringResource(R.string.section_about))
             Text(
                 text = stringResource(R.string.label_version, BuildConfig.VERSION_NAME),
@@ -304,80 +300,6 @@ fun SettingsScreen(
         }
     }
 }
-
-/**
- * App language selector using Android Per-App Language Preferences API.
- * Options: System default, English, Russian.
- * Uses AppCompatDelegate.setApplicationLocales() for backward compatibility.
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun AppLanguageSelector() {
-    // Available app languages: tag -> display name (in native language)
-    val appLanguages = remember {
-        listOf(
-            "" to null,       // System default — display name resolved from string resource
-            "en" to "English",
-            "ru" to "\u0420\u0443\u0441\u0441\u043a\u0438\u0439",
-        )
-    }
-
-    val systemDefaultLabel = stringResource(R.string.app_language_system)
-
-    // Read current locale from AppCompat
-    val currentLocales = AppCompatDelegate.getApplicationLocales()
-    val currentTag = if (currentLocales.isEmpty) "" else currentLocales.toLanguageTags()
-
-    // Find current selection
-    val selectedTag = appLanguages.firstOrNull { (tag, _) ->
-        if (tag.isEmpty()) currentLocales.isEmpty
-        else currentTag.startsWith(tag, ignoreCase = true)
-    }?.first ?: ""
-
-    val selectedDisplayName = appLanguages.firstOrNull { it.first == selectedTag }
-        ?.let { (tag, name) -> if (tag.isEmpty()) systemDefaultLabel else name }
-        ?: systemDefaultLabel
-
-    var expanded by remember { mutableStateOf(false) }
-
-    ExposedDropdownMenuBox(
-        expanded = expanded,
-        onExpandedChange = { expanded = !expanded },
-    ) {
-        OutlinedTextField(
-            value = selectedDisplayName,
-            onValueChange = {},
-            readOnly = true,
-            singleLine = true,
-            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-            modifier = Modifier
-                .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
-                .fillMaxWidth(),
-        )
-        ExposedDropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-        ) {
-            appLanguages.forEach { (tag, name) ->
-                val displayName = if (tag.isEmpty()) systemDefaultLabel else name ?: tag
-                DropdownMenuItem(
-                    text = { Text(displayName) },
-                    onClick = {
-                        expanded = false
-                        val newLocales = if (tag.isEmpty()) {
-                            LocaleListCompat.getEmptyLocaleList()
-                        } else {
-                            LocaleListCompat.forLanguageTags(tag)
-                        }
-                        AppCompatDelegate.setApplicationLocales(newLocales)
-                    },
-                    contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding,
-                )
-            }
-        }
-    }
-}
-
 
 @Composable
 private fun SectionHeader(title: String) {
@@ -429,6 +351,107 @@ private fun LanguageDropdown(
                             expanded = false
                         },
                         contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun VoiceStatusCard(
+    languageName: String,
+    status: TtsEngine.TtsVoiceStatus,
+    selectedVoice: String,
+    voices: List<TtsEngine.TtsVoiceInfo>,
+    onSelect: (String) -> Unit,
+    onPreview: () -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+        shape = RoundedCornerShape(8.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "$languageName Voice (TTS)",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                val (statusText, statusColor) = when (status) {
+                    TtsEngine.TtsVoiceStatus.INSTALLED -> "Installed (${voices.size.coerceAtLeast(1)} voices)" to MaterialTheme.colorScheme.primary
+                    TtsEngine.TtsVoiceStatus.MISSING_DATA -> "Missing voice data" to MaterialTheme.colorScheme.error
+                    TtsEngine.TtsVoiceStatus.NOT_SUPPORTED -> "Not supported by TTS engine" to MaterialTheme.colorScheme.error
+                    TtsEngine.TtsVoiceStatus.UNKNOWN -> "Checking..." to MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = statusColor,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                var expanded by remember { mutableStateOf(false) }
+                val currentVoiceName = voices.firstOrNull { it.id == selectedVoice }?.displayName
+                    ?: voices.firstOrNull { it.id.isEmpty() }?.displayName
+                    ?: stringResource(R.string.tts_voice_default)
+
+                ExposedDropdownMenuBox(
+                    expanded = expanded,
+                    onExpandedChange = { expanded = it },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    OutlinedTextField(
+                        value = currentVoiceName,
+                        onValueChange = {},
+                        readOnly = true,
+                        singleLine = true,
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+                        modifier = Modifier
+                            .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+                            .fillMaxWidth(),
+                    )
+                    ExposedDropdownMenu(
+                        expanded = expanded,
+                        onDismissRequest = { expanded = false },
+                    ) {
+                        voices.forEach { voice ->
+                            DropdownMenuItem(
+                                text = { Text(voice.displayName) },
+                                onClick = {
+                                    onSelect(voice.id)
+                                    expanded = false
+                                },
+                                contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding,
+                            )
+                        }
+                    }
+                }
+
+                IconButton(
+                    onClick = onPreview,
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.VolumeUp,
+                        contentDescription = stringResource(R.string.action_preview_voice)
                     )
                 }
             }
@@ -516,81 +539,14 @@ private fun ThemeSelector(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun VoiceSelector(
-    label: String,
-    selectedVoice: String,
-    voices: List<TtsEngine.TtsVoiceInfo>,
-    onSelect: (String) -> Unit,
-    onPreview: () -> Unit,
-) {
-    var expanded by remember { mutableStateOf(false) }
-    val currentVoiceName = voices.firstOrNull { it.id == selectedVoice }?.displayName
-        ?: voices.firstOrNull { it.id.isEmpty() }?.displayName
-        ?: stringResource(R.string.tts_voice_default)
-
-    Column(modifier = Modifier.padding(vertical = 4.dp)) {
-        Text(label, style = MaterialTheme.typography.bodyMedium)
-        Spacer(modifier = Modifier.height(4.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            ExposedDropdownMenuBox(
-                expanded = expanded,
-                onExpandedChange = { expanded = it },
-                modifier = Modifier.weight(1f),
-            ) {
-                OutlinedTextField(
-                    value = currentVoiceName,
-                    onValueChange = {},
-                    readOnly = true,
-                    singleLine = true,
-                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-                    modifier = Modifier
-                        .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
-                        .fillMaxWidth(),
-                )
-                ExposedDropdownMenu(
-                    expanded = expanded,
-                    onDismissRequest = { expanded = false },
-                ) {
-                    voices.forEach { voice ->
-                        DropdownMenuItem(
-                            text = { Text(voice.displayName) },
-                            onClick = {
-                                onSelect(voice.id)
-                                expanded = false
-                            },
-                            contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding,
-                        )
-                    }
-                }
-            }
-            IconButton(
-                onClick = onPreview,
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                )
-            ) {
-                Icon(
-                    Icons.AutoMirrored.Filled.VolumeUp,
-                    contentDescription = stringResource(R.string.action_preview_voice)
-                )
-            }
-        }
-    }
-}
-
 @Composable
 private fun ModelProfileSetting(
     selectedProfile: String,
     optimalProfile: ModelProfile,
     isLowRam: Boolean,
+    modelStatus: HyMt2ModelManager.DownloadStatus,
     onSelect: (String) -> Unit,
+    onDownload: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val activeSelection = when (selectedProfile.uppercase()) {
@@ -601,9 +557,9 @@ private fun ModelProfileSetting(
 
     Column(modifier = Modifier.padding(vertical = 4.dp)) {
         val detectedText = if (isLowRam) {
-            "Device has ≤ 4GB RAM (e.g. Galaxy A15). Compact profile is recommended for stability and speed."
+            "Device has ≤ 4GB RAM (e.g. Galaxy A15). Fast / Compact (Google ML Kit) is recommended for instant translation and zero memory pressure."
         } else {
-            "Device has > 4GB RAM. High Quality profile is supported."
+            "Device has > 4GB RAM. High Quality (LLM) profile is supported."
         }
 
         Surface(
@@ -672,13 +628,96 @@ private fun ModelProfileSetting(
             }
         }
 
-        Spacer(modifier = Modifier.height(4.dp))
-        TextButton(
-            onClick = onDelete,
-            modifier = Modifier.padding(top = 4.dp)
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // Model Download & Status Box directly under Model Selector
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(
+                containerColor = when (modelStatus) {
+                    is HyMt2ModelManager.DownloadStatus.Error -> MaterialTheme.colorScheme.errorContainer
+                    is HyMt2ModelManager.DownloadStatus.Ready -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+                    else -> MaterialTheme.colorScheme.surfaceVariant
+                }
+            )
         ) {
-            Text("Clear Downloaded Models Cache", color = MaterialTheme.colorScheme.error)
+            Column(modifier = Modifier.padding(12.dp)) {
+                when (modelStatus) {
+                    is HyMt2ModelManager.DownloadStatus.NotDownloaded -> {
+                        val downloadLabel = if (activeSelection.isMlKit) {
+                            "Download Google ML Kit (~30 MB)"
+                        } else {
+                            "Download Hy-MT2 (~1.15 GB)"
+                        }
+                        Text(
+                            text = "Model not downloaded for ${activeSelection.displayName}",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        FilledTonalButton(
+                            onClick = onDownload,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(downloadLabel)
+                        }
+                    }
+                    is HyMt2ModelManager.DownloadStatus.Downloading -> {
+                        val pct = if (modelStatus.total > 0) (modelStatus.downloaded.toFloat() / modelStatus.total * 100).toInt() else 0
+                        Text(
+                            text = "Downloading ${modelStatus.profile.displayName} ($pct%)...",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        androidx.compose.material3.LinearProgressIndicator(
+                            progress = { if (modelStatus.total > 0) modelStatus.downloaded.toFloat() / modelStatus.total else 0f },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    is HyMt2ModelManager.DownloadStatus.Ready -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                Icon(
+                                    Icons.Default.CheckCircle,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "${activeSelection.displayName} Ready",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            TextButton(onClick = onDelete) {
+                                Text("Clear Cache", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+                    is HyMt2ModelManager.DownloadStatus.Error -> {
+                        Text(
+                            text = "Download error: ${modelStatus.message}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        FilledTonalButton(
+                            onClick = onDownload,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Retry Download")
+                        }
+                    }
+                }
+            }
         }
     }
 }
-
