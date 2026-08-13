@@ -21,7 +21,13 @@ class LlamaCppTranslator @Inject constructor(
     override val isAvailable: StateFlow<Boolean> = _isAvailable.asStateFlow()
 
     suspend fun loadModel(modelFile: File) = withContext(Dispatchers.IO) {
-        engine.load(modelFile)
+        val activeProfile = modelManager.getActiveProfile()
+        engine.load(
+            modelFile = modelFile,
+            contextSize = activeProfile.defaultContextSize,
+            threads = activeProfile.defaultDecodeThreads,
+            promptThreads = activeProfile.defaultPromptThreads
+        )
         _isAvailable.value = true
     }
 
@@ -36,10 +42,16 @@ class LlamaCppTranslator @Inject constructor(
         Log.i(TAG, "Translation start $from->$to inputChars=${text.length} hasPrevious=${!previousTranslation.isNullOrBlank()}")
         val result = runCatching {
             requireSupportedLanguagePair(from, to)
+            val activeProfile = modelManager.getActiveProfile()
             val modelFile = modelManager.downloadIfNeeded()
             engine.useExclusive {
                 if (!isLoaded) {
-                    load(modelFile)
+                    load(
+                        modelFile = modelFile,
+                        contextSize = activeProfile.defaultContextSize,
+                        threads = activeProfile.defaultDecodeThreads,
+                        promptThreads = activeProfile.defaultPromptThreads
+                    )
                     _isAvailable.value = true
                 }
                 val prompt = buildPrompt(text, from, to)

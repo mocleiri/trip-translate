@@ -5,7 +5,10 @@ import androidx.lifecycle.viewModelScope
 import ca.rivulet.triptranslate.data.AppSettings
 import ca.rivulet.triptranslate.data.SettingsRepository
 import ca.rivulet.triptranslate.tts.TtsEngine
-import ca.rivulet.triptranslate.ui.theme.ThemeMode
+import android.content.Context
+import ca.rivulet.triptranslate.translation.HyMt2ModelManager
+import ca.rivulet.triptranslate.translation.ModelProfile
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -17,9 +20,15 @@ import javax.inject.Inject
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val settingsRepository: SettingsRepository,
     private val ttsEngine: TtsEngine,
+    private val modelManager: HyMt2ModelManager,
 ) : ViewModel() {
+
+    val isLowRamDevice: Boolean = HyMt2ModelManager.isLowRamDevice(context)
+    val optimalProfile: ModelProfile = HyMt2ModelManager.detectOptimalProfile(context)
+    val modelStatus = modelManager.status
 
     val settings: StateFlow<AppSettings> = settingsRepository.settings
         .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
@@ -192,5 +201,13 @@ class SettingsViewModel @Inject constructor(
 
     fun updateDiagOutputDir(dir: String) {
         viewModelScope.launch { settingsRepository.updateDiagOutputDir(dir) }
+    }
+
+    fun updateModelProfile(profile: String) {
+        viewModelScope.launch { settingsRepository.updateModelProfile(profile) }
+    }
+
+    fun deleteDownloadedModels() {
+        viewModelScope.launch { modelManager.delete() }
     }
 }

@@ -56,8 +56,16 @@ import ca.rivulet.triptranslate.ui.theme.ThemeMode
 import ca.rivulet.triptranslate.ui.utils.LanguageUtils
 import ca.rivulet.triptranslate.ui.viewmodel.SettingsViewModel
 
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
+import androidx.compose.ui.text.font.FontWeight
+import ca.rivulet.triptranslate.translation.HyMt2ModelManager
+import ca.rivulet.triptranslate.translation.ModelProfile
 import ca.rivulet.triptranslate.tts.TtsEngine
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -204,6 +212,18 @@ fun SettingsScreen(
             ThemeSelector(
                 selected = settings.themeMode,
                 onSelect = { viewModel.updateThemeMode(it) }
+            )
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 16.dp))
+
+            // Offline Translation Model
+            SectionHeader("Offline Translation Model")
+            ModelProfileSetting(
+                selectedProfile = settings.modelProfile,
+                optimalProfile = viewModel.optimalProfile,
+                isLowRam = viewModel.isLowRamDevice,
+                onSelect = { viewModel.updateModelProfile(it) },
+                onDelete = { viewModel.deleteDownloadedModels() }
             )
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 16.dp))
@@ -564,3 +584,79 @@ private fun VoiceSelector(
         }
     }
 }
+
+@Composable
+private fun ModelProfileSetting(
+    selectedProfile: String,
+    optimalProfile: ModelProfile,
+    isLowRam: Boolean,
+    onSelect: (String) -> Unit,
+    onDelete: () -> Unit,
+) {
+    Column(modifier = Modifier.padding(vertical = 4.dp)) {
+        val detectedText = if (isLowRam) {
+            "Detected device with ≤ 4GB RAM (e.g. Galaxy A15). The Compact (IQ2_XS) profile is recommended to ensure stability."
+        } else {
+            "Detected device with > 4GB RAM. The High Quality (Q4_0) profile is recommended."
+        }
+
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+            shape = RoundedCornerShape(8.dp),
+            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+        ) {
+            Column(modifier = Modifier.padding(10.dp)) {
+                Text(
+                    text = "Hardware Detection",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = detectedText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        val options = listOf(
+            Triple("AUTO", "Auto (${optimalProfile.displayName})", "Detects hardware and selects best profile automatically"),
+            Triple("COMPACT", "Compact (IQ2_XS)", "620 MB — low memory footprint for ≤ 4GB RAM devices"),
+            Triple("STANDARD", "High Quality (Q4_0)", "1.15 GB — full precision for 6GB+ RAM devices")
+        )
+
+        options.forEach { (id, title, subtitle) ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .selectable(
+                        selected = selectedProfile.equals(id, ignoreCase = true),
+                        onClick = { onSelect(id) }
+                    )
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(
+                    selected = selectedProfile.equals(id, ignoreCase = true),
+                    onClick = { onSelect(id) }
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Column {
+                    Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(4.dp))
+        TextButton(
+            onClick = onDelete,
+            modifier = Modifier.padding(top = 4.dp)
+        ) {
+            Text("Clear Downloaded Models Cache", color = MaterialTheme.colorScheme.error)
+        }
+    }
+}
+

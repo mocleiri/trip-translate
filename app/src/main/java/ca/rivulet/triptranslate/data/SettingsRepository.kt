@@ -40,6 +40,8 @@ data class AppSettings(
     val audioDiagnostics: Boolean = false,
     /** Custom output directory for diagnostic WAV files (empty = default). */
     val diagOutputDir: String = "",
+    /** Offline LLM translation model profile ("AUTO", "STANDARD", "COMPACT"). */
+    val modelProfile: String = "AUTO",
 ) {
     fun ttsVoiceFor(language: String): String {
         val lang = language.lowercase()
@@ -82,6 +84,7 @@ class SettingsRepository @Inject constructor(
         private val KEY_DUCK_AUDIO = booleanPreferencesKey("duck_audio")
         private val KEY_AUDIO_DIAGNOSTICS = booleanPreferencesKey("audio_diagnostics")
         private val KEY_DIAG_OUTPUT_DIR = stringPreferencesKey("diag_output_dir")
+        private val KEY_MODEL_PROFILE = stringPreferencesKey("model_profile")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { prefs ->
@@ -113,6 +116,7 @@ class SettingsRepository @Inject constructor(
             duckAudio = prefs[KEY_DUCK_AUDIO] ?: true,
             audioDiagnostics = prefs[KEY_AUDIO_DIAGNOSTICS] ?: false,
             diagOutputDir = prefs[KEY_DIAG_OUTPUT_DIR] ?: "",
+            modelProfile = prefs[KEY_MODEL_PROFILE] ?: "AUTO",
         )
     }
 
@@ -195,6 +199,10 @@ class SettingsRepository @Inject constructor(
 
     suspend fun updateDiagOutputDir(dir: String) {
         context.dataStore.edit { it[KEY_DIAG_OUTPUT_DIR] = dir }
+    }
+
+    suspend fun updateModelProfile(profile: String) {
+        context.dataStore.edit { it[KEY_MODEL_PROFILE] = profile }
     }
 
 }
