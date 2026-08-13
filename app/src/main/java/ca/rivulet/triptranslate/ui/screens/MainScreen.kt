@@ -50,6 +50,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
@@ -62,7 +63,6 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
-import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -122,8 +122,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -622,8 +620,8 @@ fun MainScreen(
             importData = importData,
             folders = bookmarks.filter { it.isFolder },
             onDismiss = viewModel::dismissLocationImport,
-            onConfirm = { title, source, translated, folderId, folderName ->
-                viewModel.confirmLocationImport(title, source, translated, folderId, folderName)
+            onConfirm = { title, chineseLoc, englishTrans, folderId, folderName ->
+                viewModel.confirmLocationImport(title, chineseLoc, englishTrans, folderId, folderName)
             },
             onCreateFolder = viewModel::createBookmarkFolder,
         )
@@ -2167,7 +2165,6 @@ private fun PhrasebookBottomSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
-    val clipboardManager = LocalClipboardManager.current
 
     var searchQuery by remember { mutableStateOf("") }
     var expandedFolderIds by remember { mutableStateOf(setOf<Long>()) }
@@ -2451,7 +2448,8 @@ private fun PhrasebookBottomSheet(
                                     onShowCard = { flashcardItem = phrase },
                                     onCopy = {
                                         val copyText = phrase.translatedText.ifBlank { phrase.sourceText }
-                                        clipboardManager.setText(AnnotatedString(copyText))
+                                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                        clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("phrase", copyText))
                                         Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
                                     },
                                     onRename = { renamingItem = phrase },
@@ -2550,7 +2548,7 @@ private fun FolderHeaderCard(
                         )
                         DropdownMenuItem(
                             text = { Text("Move") },
-                            leadingIcon = { Icon(Icons.Default.DriveFileMove, contentDescription = null) },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = null) },
                             onClick = { menuOpen = false; onMove() }
                         )
                         DropdownMenuItem(
@@ -2586,25 +2584,67 @@ private fun isLikelyAddress(text: String): Boolean {
 }
 
 /** Opens an address in Amap (高德地图) native app, with fallback to web browser and generic geo intent. */
-private fun openInAmap(context: Context, address: String) {
-    if (address.isBlank()) return
-    val encoded = Uri.encode(address.trim())
+private fun openInAmap(context: Context, address: String, shareUrl: String? = null) {
+    val cleanAddress = address.trim()
+    val encoded = Uri.encode(cleanAddress)
 
-    // 1. Try Amap native app scheme
-    val amapIntent = Intent(Intent.ACTION_VIEW, Uri.parse("androidamap://poi?sourceApplication=InstantVoiceTranslate&keywords=$encoded")).apply {
+    // 1. If we have a direct Amap share URL (e.g. https://s.amap.com/... or https://gaode.com/...)
+    if (!shareUrl.isNullOrBlank() && (shareUrl.startsWith("http://") || shareUrl.startsWith("https://"))) {
+        val urlAmapIntent = Intent(Intent.ACTION_VIEW, Uri.parse(shareUrl.trim())).apply {
+            setPackage("com.autonavi.minimap")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            if (urlAmapIntent.resolveActivity(context.packageManager) != null) {
+                context.startActivity(urlAmapIntent)
+                return
+            }
+        } catch (e: Exception) {
+            // Fall through
+        }
+
+        val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(shareUrl.trim())).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            context.startActivity(browserIntent)
+            return
+        } catch (e: Exception) {
+            // Fall through
+        }
+    }
+
+    if (cleanAddress.isBlank()) return
+
+    // 2. Try Amap native app POI search intent (dev=0 specifies standard coordinates)
+    val amapPoiIntent = Intent(Intent.ACTION_VIEW, Uri.parse("androidamap://poi?sourceApplication=TripTranslate&keywords=$encoded&dev=0")).apply {
         setPackage("com.autonavi.minimap")
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
     try {
-        if (amapIntent.resolveActivity(context.packageManager) != null) {
-            context.startActivity(amapIntent)
+        if (amapPoiIntent.resolveActivity(context.packageManager) != null) {
+            context.startActivity(amapPoiIntent)
             return
         }
     } catch (e: Exception) {
         // Fall through
     }
 
-    // 2. Fallback to Amap web search
+    // 3. Try Amap native app Geo/Address intent
+    val amapGeoIntent = Intent(Intent.ACTION_VIEW, Uri.parse("androidamap://viewGeo?sourceApplication=TripTranslate&addr=$encoded&dev=0")).apply {
+        setPackage("com.autonavi.minimap")
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    try {
+        if (amapGeoIntent.resolveActivity(context.packageManager) != null) {
+            context.startActivity(amapGeoIntent)
+            return
+        }
+    } catch (e: Exception) {
+        // Fall through
+    }
+
+    // 4. Fallback to Amap Web search (searches China map directly without local GPS radius bias)
     val webAmapIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://uri.amap.com/search?keyword=$encoded")).apply {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
@@ -2615,9 +2655,14 @@ private fun openInAmap(context: Context, address: String) {
         // Fall through
     }
 
-    // 3. Fallback to generic geo URI
+    // 5. Fallback to generic geo URI with explicit country anchor
     try {
-        val geoIntent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$encoded")).apply {
+        val queryWithCountry = if (cleanAddress.any { it in '\u4e00'..'\u9fa5' } && !cleanAddress.contains("中国")) {
+            "$cleanAddress, China"
+        } else {
+            cleanAddress
+        }
+        val geoIntent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(queryWithCountry))).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(geoIntent)
@@ -2766,7 +2811,7 @@ private fun PhraseCard(
                         )
                         DropdownMenuItem(
                             text = { Text("Move to folder") },
-                            leadingIcon = { Icon(Icons.Default.DriveFileMove, contentDescription = null) },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = null) },
                             onClick = { menuOpen = false; onMove() }
                         )
                         DropdownMenuItem(
@@ -3058,20 +3103,19 @@ private fun ImportAmapLocationDialog(
     importData: ca.rivulet.triptranslate.ui.viewmodel.AmapLocationImport,
     folders: List<TranslationBookmark>,
     onDismiss: () -> Unit,
-    onConfirm: (title: String, source: String, translated: String, folderId: Long?, folderName: String) -> Unit,
+    onConfirm: (title: String, chineseLocation: String, englishTranslation: String, folderId: Long?, folderName: String) -> Unit,
     onCreateFolder: (String, Long?) -> Unit,
 ) {
     val context = LocalContext.current
-    var title by remember(importData.placeName, importData.translatedTitle) {
-        mutableStateOf(importData.translatedTitle.ifBlank { importData.placeName })
+    var chineseLocation by remember(importData.chineseLocation) {
+        mutableStateOf(importData.chineseLocation)
     }
-    var sourceText by remember(importData.placeName, importData.address) {
-        val fullChinese = listOf(importData.placeName, importData.address).filter { it.isNotBlank() }.joinToString(", ")
-        mutableStateOf(fullChinese)
+    var englishTranslation by remember(importData.englishTranslation) {
+        mutableStateOf(importData.englishTranslation)
     }
-    var translatedText by remember(importData.translatedTitle, importData.translatedAddress) {
-        val fullTrans = listOf(importData.translatedTitle, importData.translatedAddress).filter { it.isNotBlank() }.joinToString(", ")
-        mutableStateOf(fullTrans)
+    var title by remember(importData.englishTranslation, importData.chineseLocation) {
+        val initialTitle = importData.englishTranslation.ifBlank { importData.chineseLocation }
+        mutableStateOf(initialTitle)
     }
     var selectedFolderId by remember { mutableStateOf<Long?>(null) }
     var folderName by remember { mutableStateOf("Amap Places") }
@@ -3137,16 +3181,16 @@ private fun ImportAmapLocationDialog(
                 )
 
                 OutlinedTextField(
-                    value = sourceText,
-                    onValueChange = { sourceText = it },
-                    label = { Text("Original Location (Chinese)") },
+                    value = chineseLocation,
+                    onValueChange = { chineseLocation = it },
+                    label = { Text("Chinese Address (Show & Speak)") },
                     modifier = Modifier.fillMaxWidth()
                 )
 
                 OutlinedTextField(
-                    value = translatedText,
-                    onValueChange = { translatedText = it },
-                    label = { Text("Translated Location (English)") },
+                    value = englishTranslation,
+                    onValueChange = { englishTranslation = it },
+                    label = { Text("English Translation") },
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -3192,9 +3236,9 @@ private fun ImportAmapLocationDialog(
                     }
                 }
 
-                if (importData.url.isNotBlank() || sourceText.isNotBlank()) {
+                if (chineseLocation.isNotBlank() || importData.url.isNotBlank()) {
                     OutlinedButton(
-                        onClick = { openInAmap(context, sourceText.ifBlank { importData.placeName }) },
+                        onClick = { openInAmap(context, chineseLocation, importData.url) },
                         modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
                     ) {
                         Icon(Icons.Default.Place, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -3207,9 +3251,9 @@ private fun ImportAmapLocationDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    onConfirm(title, sourceText, translatedText, selectedFolderId, folderName)
+                    onConfirm(title, chineseLocation, englishTranslation, selectedFolderId, folderName)
                 },
-                enabled = sourceText.isNotBlank() || title.isNotBlank()
+                enabled = chineseLocation.isNotBlank() || englishTranslation.isNotBlank()
             ) {
                 Text("Save to Phrasebook")
             }

@@ -786,35 +786,43 @@ class MainViewModel @Inject constructor(
     fun handleIncomingSharedText(rawText: String) {
         if (rawText.isBlank()) return
         val parsed = parseAmapSharedText(rawText)
-        _pendingLocationImport.value = parsed
+        val fullIncoming = listOf(parsed.placeName, parsed.address).filter { it.isNotBlank() }.joinToString(", ")
+        val isIncomingChinese = fullIncoming.any { it in '\u4e00'..'\u9fa5' }
+
+        val initialImport = parsed.copy(
+            chineseLocation = if (isIncomingChinese) fullIncoming else "",
+            englishTranslation = if (!isIncomingChinese) fullIncoming else "",
+            isTranslating = true
+        )
+        _pendingLocationImport.value = initialImport
 
         viewModelScope.launch {
-            _pendingLocationImport.value = _pendingLocationImport.value?.copy(isTranslating = true)
-            val textToTranslate = listOf(parsed.placeName, parsed.address).filter { it.isNotBlank() }.joinToString("\n")
-            val hasChinese = textToTranslate.any { it in '\u4e00'..'\u9fa5' }
-            val srcLang = if (hasChinese) "zh" else "en"
-            val tgtLang = if (hasChinese) "en" else "zh"
+            val srcLang = if (isIncomingChinese) "zh" else "en"
+            val tgtLang = if (isIncomingChinese) "en" else "zh"
 
-            val translationResult = runCatching {
-                translator.translate(textToTranslate, srcLang, tgtLang)
-            }.getOrNull()?.cleanOutput?.trim() ?: ""
+            val translationResult = translator.translate(fullIncoming, srcLang, tgtLang)
+                .getOrNull()?.trim() ?: ""
 
-            val translatedLines = translationResult.lines().map { it.trim() }.filter { it.isNotBlank() }
-            val transTitle = translatedLines.firstOrNull() ?: ""
-            val transAddress = translatedLines.drop(1).joinToString(", ")
-
-            _pendingLocationImport.value = _pendingLocationImport.value?.copy(
-                translatedTitle = transTitle,
-                translatedAddress = transAddress,
-                isTranslating = false
-            )
+            if (isIncomingChinese) {
+                _pendingLocationImport.value = _pendingLocationImport.value?.copy(
+                    chineseLocation = fullIncoming,
+                    englishTranslation = translationResult,
+                    isTranslating = false
+                )
+            } else {
+                _pendingLocationImport.value = _pendingLocationImport.value?.copy(
+                    chineseLocation = translationResult,
+                    englishTranslation = fullIncoming,
+                    isTranslating = false
+                )
+            }
         }
     }
 
     fun confirmLocationImport(
         title: String,
-        sourceText: String,
-        translatedText: String,
+        chineseLocation: String,
+        englishTranslation: String,
         folderId: Long?,
         folderName: String = "Amap Places"
     ) {
@@ -826,14 +834,18 @@ class MainViewModel @Inject constructor(
                 targetParentId = existingFolder?.id ?: bookmarkRepository.addFolder(folderName, null)
             }
 
-            val resolvedName = title.ifBlank { translatedText.ifBlank { sourceText } }
+            val resolvedName = title.ifBlank {
+                englishTranslation.ifBlank { chineseLocation }
+            }
+            // In the Phrasebook, translatedText is the target local language (Chinese) to show to locals and speak with TTS,
+            // and sourceText is the English meaning for the traveler.
             bookmarkRepository.addTranslation(
                 name = resolvedName.trim(),
                 parentId = targetParentId,
-                source = sourceText.trim(),
-                translated = translatedText.trim(),
-                sourceLanguage = "zh",
-                targetLanguage = "en",
+                source = englishTranslation.trim(),
+                translated = chineseLocation.trim(),
+                sourceLanguage = "en",
+                targetLanguage = "zh",
             )
             _pendingLocationImport.value = null
         }
@@ -952,8 +964,8 @@ data class AmapLocationImport(
     val placeName: String,
     val address: String,
     val url: String,
-    val translatedTitle: String = "",
-    val translatedAddress: String = "",
+    val chineseLocation: String = "",
+    val englishTranslation: String = "",
     val isTranslating: Boolean = false,
 )
 
