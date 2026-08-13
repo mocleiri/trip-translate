@@ -13,5 +13,17 @@ interface TranslationBookmarkDao {
 
     @Insert suspend fun insert(bookmark: TranslationBookmark): Long
     @Update suspend fun update(bookmark: TranslationBookmark)
-    @Query("DELETE FROM translation_bookmarks WHERE id = :id OR parentId = :id") suspend fun deleteWithChildren(id: Long)
+
+    @Query("UPDATE translation_bookmarks SET name = :name WHERE id = :id")
+    suspend fun rename(id: Long, name: String)
+
+    @Query("""
+        WITH RECURSIVE subtree(id) AS (
+            SELECT id FROM translation_bookmarks WHERE id = :rootId
+            UNION ALL
+            SELECT b.id FROM translation_bookmarks b JOIN subtree ON b.parentId = subtree.id
+        )
+        DELETE FROM translation_bookmarks WHERE id IN (SELECT id FROM subtree)
+    """)
+    suspend fun deleteSubtree(rootId: Long)
 }

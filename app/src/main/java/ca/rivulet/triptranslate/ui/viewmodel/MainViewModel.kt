@@ -721,15 +721,63 @@ class MainViewModel @Inject constructor(
     }
 
     fun bookmarkHistoryEntry(entry: TranslationHistoryEntry, name: String, parentId: Long?) {
-        if (name.isBlank()) return
+        val resolvedName = name.ifBlank { entry.translatedText.ifBlank { entry.sourceText } }
         viewModelScope.launch {
-            bookmarkRepository.addTranslation(name.trim(), parentId, entry.sourceText, entry.translatedText, entry.sourceLanguage, entry.targetLanguage)
+            bookmarkRepository.addTranslation(
+                resolvedName.trim(),
+                parentId,
+                entry.sourceText,
+                entry.translatedText,
+                entry.sourceLanguage,
+                entry.targetLanguage,
+            )
+        }
+    }
+
+    fun createCustomPhrase(
+        name: String,
+        sourceText: String,
+        translatedText: String,
+        parentId: Long?,
+        sourceLanguage: String? = null,
+        targetLanguage: String? = null,
+    ) {
+        if (translatedText.isBlank() && sourceText.isBlank()) return
+        viewModelScope.launch {
+            val currentSettings = settingsRepository.settings.first()
+            val src = sourceLanguage ?: currentSettings.sourceLanguage
+            val tgt = targetLanguage ?: currentSettings.targetLanguage
+            val bookmarkName = name.ifBlank { translatedText.ifBlank { sourceText } }
+            bookmarkRepository.addTranslation(
+                bookmarkName.trim(),
+                parentId,
+                sourceText.trim(),
+                translatedText.trim(),
+                src,
+                tgt,
+            )
+        }
+    }
+
+    fun speakBookmark(bookmark: TranslationBookmark) {
+        if (bookmark.translatedText.isBlank()) return
+        viewModelScope.launch {
+            val currentSettings = settingsRepository.settings.first()
+            val tgtLang = bookmark.targetLanguage.ifBlank { currentSettings.targetLanguage }
+            val tgtLocale = Locale.forLanguageTag(tgtLang)
+            val voice = currentSettings.ttsVoiceFor(tgtLang)
+            ttsEngine.speak(bookmark.translatedText, locale = tgtLocale, voiceName = voice)
         }
     }
 
     fun createBookmarkFolder(name: String, parentId: Long?) {
         if (name.isBlank()) return
         viewModelScope.launch { bookmarkRepository.addFolder(name.trim(), parentId) }
+    }
+
+    fun renameBookmark(id: Long, newName: String) {
+        if (newName.isBlank()) return
+        viewModelScope.launch { bookmarkRepository.rename(id, newName.trim()) }
     }
 
     fun updateBookmark(bookmark: TranslationBookmark) = viewModelScope.launch { bookmarkRepository.update(bookmark) }

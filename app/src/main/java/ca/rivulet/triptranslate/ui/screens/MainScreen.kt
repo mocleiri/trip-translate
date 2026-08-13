@@ -37,6 +37,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import android.widget.Toast
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -46,14 +50,28 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Bookmarks
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.DriveFileMove
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PictureAsPdf
@@ -68,6 +86,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -76,6 +96,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -89,6 +110,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -97,6 +119,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -289,7 +313,7 @@ fun MainScreen(
                         Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.action_settings))
                     }
                     IconButton(onClick = { showBookmarks = true }) {
-                        Icon(Icons.Default.BookmarkAdd, contentDescription = "Open bookmarks")
+                        Icon(Icons.Default.Bookmarks, contentDescription = "Open saved phrasebook")
                     }
                 }
             )
@@ -579,12 +603,28 @@ fun MainScreen(
     }
     bookmarkTarget?.let { entry ->
         BookmarkNameDialog(
+            entry = entry,
             folders = bookmarks.filter { it.isFolder },
             onDismiss = { bookmarkTarget = null },
-            onSave = { name, parentId -> viewModel.bookmarkHistoryEntry(entry, name, parentId); bookmarkTarget = null },
+            onSave = { name, parentId ->
+                viewModel.bookmarkHistoryEntry(entry, name, parentId)
+                bookmarkTarget = null
+            },
+            onCreateFolder = viewModel::createBookmarkFolder,
         )
     }
-    if (showBookmarks) BookmarkTreeDialog(bookmarks, onDismiss = { showBookmarks = false }, onCreateFolder = viewModel::createBookmarkFolder, onUpdate = viewModel::updateBookmark, onDelete = viewModel::deleteBookmark)
+    if (showBookmarks) {
+        PhrasebookBottomSheet(
+            bookmarks = bookmarks,
+            onDismiss = { showBookmarks = false },
+            onSpeak = viewModel::speakBookmark,
+            onCreateFolder = viewModel::createBookmarkFolder,
+            onCreateCustomPhrase = viewModel::createCustomPhrase,
+            onRename = viewModel::renameBookmark,
+            onUpdate = viewModel::updateBookmark,
+            onDelete = viewModel::deleteBookmark,
+        )
+    }
 }
 
 /** Mode 1: Maximized Stream Mode with Floating Bottom Action Dock. */
@@ -1971,86 +2011,224 @@ private fun HistoryEntry(
                     )
                 }
                 IconButton(onClick = onBookmark) {
-                    Icon(Icons.Default.BookmarkAdd, contentDescription = "Bookmark translation")
+                    Icon(Icons.Default.BookmarkBorder, contentDescription = "Bookmark translation")
                 }
             }
         }
     }
 }
 
+/** Smart Save dialog for bookmarking a translation from history. */
 @Composable
 private fun BookmarkNameDialog(
-    folders: List<TranslationBookmark>, onDismiss: () -> Unit, onSave: (String, Long?) -> Unit,
+    entry: TranslationHistoryEntry,
+    folders: List<TranslationBookmark>,
+    onDismiss: () -> Unit,
+    onSave: (String, Long?) -> Unit,
+    onCreateFolder: (String, Long?) -> Unit,
 ) {
-    var name by remember { mutableStateOf("") }
+    val defaultName = entry.translatedText.ifBlank { entry.sourceText }
+    var name by remember(entry.id) { mutableStateOf(defaultName) }
     var parentId by remember { mutableStateOf<Long?>(null) }
+    var showCreateFolderDialog by remember { mutableStateOf(false) }
+
+    if (showCreateFolderDialog) {
+        CreateFolderDialog(
+            parentId = parentId,
+            onDismiss = { showCreateFolderDialog = false },
+            onCreate = { folderName ->
+                onCreateFolder(folderName, parentId)
+                showCreateFolderDialog = false
+            }
+        )
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Save translation") },
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Bookmark, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Save to Phrasebook")
+            }
+        },
         text = {
-            Column {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Bookmark name") }, singleLine = true)
-                Text("Folder", modifier = Modifier.padding(top = 12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(selected = parentId == null, onClick = { parentId = null }, label = { Text("Root") })
-                    folders.take(3).forEach { folder ->
-                        FilterChip(selected = parentId == folder.id, onClick = { parentId = folder.id }, label = { Text(folder.name, maxLines = 1) })
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
+                ) {
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        Text(
+                            text = entry.translatedText,
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        if (entry.sourceText.isNotBlank()) {
+                            Text(
+                                text = entry.sourceText,
+                                style = MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 2.dp),
+                            )
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Phrase Title") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Text(
+                    "Folder",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FilterChip(
+                        selected = parentId == null,
+                        onClick = { parentId = null },
+                        label = { Text("Top Level") },
+                        leadingIcon = { Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                    )
+                    folders.forEach { folder ->
+                        FilterChip(
+                            selected = parentId == folder.id,
+                            onClick = { parentId = folder.id },
+                            label = { Text(folder.name, maxLines = 1) },
+                            leadingIcon = { Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { showCreateFolderDialog = true },
+                        modifier = Modifier.height(32.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("New Folder", style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { onSave(name.trim().replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }, parentId) }, enabled = name.isNotBlank()) { Text("Save") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        confirmButton = {
+            Button(
+                onClick = { onSave(name.trim().ifBlank { defaultName }, parentId) },
+                enabled = name.isNotBlank() || defaultName.isNotBlank()
+            ) {
+                Text("Save Phrase")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
     )
 }
 
+/** Rich Travel Phrasebook Modal Bottom Sheet with TTS, Flashcards, Search, and Folders. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun BookmarkTreeDialog(
-    bookmarks: List<TranslationBookmark>, onDismiss: () -> Unit,
-    onCreateFolder: (String, Long?) -> Unit, onUpdate: (TranslationBookmark) -> Unit, onDelete: (Long) -> Unit,
+private fun PhrasebookBottomSheet(
+    bookmarks: List<TranslationBookmark>,
+    onDismiss: () -> Unit,
+    onSpeak: (TranslationBookmark) -> Unit,
+    onCreateFolder: (String, Long?) -> Unit,
+    onCreateCustomPhrase: (String, String, String, Long?, String?, String?) -> Unit,
+    onRename: (Long, String) -> Unit,
+    onUpdate: (TranslationBookmark) -> Unit,
+    onDelete: (Long) -> Unit,
 ) {
-    var search by remember { mutableStateOf("") }
-    var folderName by remember { mutableStateOf("") }
-    var moving by remember { mutableStateOf<TranslationBookmark?>(null) }
-    val matches = bookmarks.filter { search.isBlank() || it.name.contains(search, true) || it.sourceText.contains(search, true) || it.translatedText.contains(search, true) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Bookmarks") },
-        text = {
-            Column(modifier = Modifier.heightIn(max = 440.dp)) {
-                OutlinedTextField(value = search, onValueChange = { search = it }, label = { Text("Search bookmarks") }, singleLine = true)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(value = folderName, onValueChange = { folderName = it }, label = { Text("New folder") }, singleLine = true, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { onCreateFolder(folderName, null); folderName = "" }, enabled = folderName.isNotBlank()) { Text("Add") }
-                }
-                LazyColumn {
-                    fun addBranch(parentId: Long?, depth: Int) {
-                        matches.filter { it.parentId == parentId }.forEach { item ->
-                            item(key = item.id) {
-                                Row(modifier = Modifier.fillMaxWidth().padding(start = (depth * 16).dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Column(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .pointerInput(item.id) {
-                                                detectTapGestures(onLongPress = { moving = item })
-                                            },
-                                    ) {
-                                        Text(if (item.isFolder) "▾ ${item.name}" else item.name, fontWeight = if (item.isFolder) FontWeight.Bold else FontWeight.Normal)
-                                        if (!item.isFolder) Text(item.translatedText, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                    TextButton(onClick = { onDelete(item.id) }) { Text("×") }
-                                }
-                            }
-                            if (item.isFolder) addBranch(item.id, depth + 1)
-                        }
-                    }
-                    addBranch(null, 0)
-                }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
+
+    var searchQuery by remember { mutableStateOf("") }
+    var expandedFolderIds by remember { mutableStateOf(setOf<Long>()) }
+
+    var movingItem by remember { mutableStateOf<TranslationBookmark?>(null) }
+    var renamingItem by remember { mutableStateOf<TranslationBookmark?>(null) }
+    var flashcardItem by remember { mutableStateOf<TranslationBookmark?>(null) }
+    var deletingItem by remember { mutableStateOf<TranslationBookmark?>(null) }
+    var showCreateFolderDialog by remember { mutableStateOf(false) }
+    var showCreatePhraseDialog by remember { mutableStateOf(false) }
+
+    val totalPhrases = bookmarks.count { !it.isFolder }
+    val totalFolders = bookmarks.count { it.isFolder }
+
+    // Dialogs
+    if (showCreateFolderDialog) {
+        CreateFolderDialog(
+            parentId = null,
+            onDismiss = { showCreateFolderDialog = false },
+            onCreate = { name ->
+                onCreateFolder(name, null)
+                showCreateFolderDialog = false
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
-    )
-    moving?.let { item ->
+        )
+    }
+
+    if (showCreatePhraseDialog) {
+        CreateCustomPhraseDialog(
+            folders = bookmarks.filter { it.isFolder },
+            onDismiss = { showCreatePhraseDialog = false },
+            onCreate = { name, srcText, tgtText, parentId ->
+                onCreateCustomPhrase(name, srcText, tgtText, parentId, null, null)
+                showCreatePhraseDialog = false
+            }
+        )
+    }
+
+    renamingItem?.let { item ->
+        RenameBookmarkDialog(
+            item = item,
+            onDismiss = { renamingItem = null },
+            onRename = { newName ->
+                onRename(item.id, newName)
+                renamingItem = null
+            }
+        )
+    }
+
+    deletingItem?.let { item ->
+        AlertDialog(
+            onDismissRequest = { deletingItem = null },
+            title = { Text(if (item.isFolder) "Delete Folder?" else "Delete Saved Phrase?") },
+            text = {
+                Text(
+                    if (item.isFolder) "Deleting \"${item.name}\" will also delete all phrases inside it. This cannot be undone."
+                    else "Are you sure you want to delete \"${item.name}\"?"
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDelete(item.id)
+                        deletingItem = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingItem = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    movingItem?.let { item ->
         val descendants = remember(bookmarks, item.id) {
             buildSet {
                 var frontier = setOf(item.id)
@@ -2062,12 +2240,646 @@ private fun BookmarkTreeDialog(
         }
         BookmarkMoveDialog(
             item = item,
-            // A folder cannot be moved into itself or one of its descendants.
             folders = bookmarks.filter { it.isFolder && it.id !in descendants },
-            onDismiss = { moving = null },
-            onMove = { parentId -> onUpdate(item.copy(parentId = parentId, sortOrder = System.nanoTime())); moving = null },
+            onDismiss = { movingItem = null },
+            onMove = { parentId ->
+                onUpdate(item.copy(parentId = parentId, sortOrder = System.nanoTime()))
+                movingItem = null
+            }
         )
     }
+
+    flashcardItem?.let { bookmark ->
+        BookmarkFlashcardDialog(
+            bookmark = bookmark,
+            onDismiss = { flashcardItem = null },
+            onSpeak = { onSpeak(bookmark) }
+        )
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        dragHandle = null,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 500.dp, max = 750.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
+            // Sheet Header
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Default.Bookmarks,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column {
+                        Text(
+                            "Travel Phrasebook",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            "$totalPhrases saved phrases • $totalFolders folders",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Default.Close, contentDescription = "Close phrasebook")
+                }
+            }
+
+            // Action Row: Add Custom Phrase / Add Folder
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilledTonalButton(
+                    onClick = { showCreatePhraseDialog = true },
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Add Phrase", maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                }
+
+                OutlinedButton(
+                    onClick = { showCreateFolderDialog = true },
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Icon(Icons.Default.CreateNewFolder, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("New Folder", maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+
+            // Search Bar
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Search saved phrases…") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(Icons.Default.Close, contentDescription = "Clear search")
+                        }
+                    }
+                },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                shape = RoundedCornerShape(12.dp)
+            )
+
+            // Content List
+            val matches = if (searchQuery.isBlank()) {
+                bookmarks
+            } else {
+                bookmarks.filter {
+                    it.name.contains(searchQuery, ignoreCase = true) ||
+                    it.sourceText.contains(searchQuery, ignoreCase = true) ||
+                    it.translatedText.contains(searchQuery, ignoreCase = true)
+                }
+            }
+
+            if (bookmarks.isEmpty()) {
+                Box(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(
+                            Icons.Default.BookmarkBorder,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                            modifier = Modifier.size(48.dp)
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            "No saved phrases yet",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            "Bookmark translations from the stream or add custom phrases for travel.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 32.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    contentPadding = PaddingValues(bottom = 16.dp)
+                ) {
+                    // Recursive hierarchy builder
+                    fun renderBranch(parentId: Long?, depth: Int) {
+                        val children = matches.filter { it.parentId == parentId }
+                        val folders = children.filter { it.isFolder }
+                        val phrases = children.filter { !it.isFolder }
+
+                        // 1. Folders first
+                        folders.forEach { folder ->
+                            val childCount = bookmarks.count { it.parentId == folder.id && !it.isFolder }
+                            val isExpanded = searchQuery.isNotBlank() || expandedFolderIds.contains(folder.id)
+
+                            item(key = "folder_${folder.id}") {
+                                FolderHeaderCard(
+                                    folder = folder,
+                                    childCount = childCount,
+                                    isExpanded = isExpanded,
+                                    depth = depth,
+                                    onToggleExpand = {
+                                        expandedFolderIds = if (expandedFolderIds.contains(folder.id)) {
+                                            expandedFolderIds - folder.id
+                                        } else {
+                                            expandedFolderIds + folder.id
+                                        }
+                                    },
+                                    onAddPhrase = {
+                                        showCreatePhraseDialog = true
+                                    },
+                                    onRename = { renamingItem = folder },
+                                    onMove = { movingItem = folder },
+                                    onDelete = { deletingItem = folder },
+                                )
+                            }
+
+                            if (isExpanded) {
+                                renderBranch(folder.id, depth + 1)
+                            }
+                        }
+
+                        // 2. Phrases
+                        phrases.forEach { phrase ->
+                            item(key = "phrase_${phrase.id}") {
+                                PhraseCard(
+                                    phrase = phrase,
+                                    depth = depth,
+                                    onSpeak = { onSpeak(phrase) },
+                                    onShowCard = { flashcardItem = phrase },
+                                    onCopy = {
+                                        val copyText = phrase.translatedText.ifBlank { phrase.sourceText }
+                                        clipboardManager.setText(AnnotatedString(copyText))
+                                        Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+                                    },
+                                    onRename = { renamingItem = phrase },
+                                    onMove = { movingItem = phrase },
+                                    onDelete = { deletingItem = phrase },
+                                )
+                            }
+                        }
+                    }
+
+                    renderBranch(null, 0)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FolderHeaderCard(
+    folder: TranslationBookmark,
+    childCount: Int,
+    isExpanded: Boolean,
+    depth: Int,
+    onToggleExpand: () -> Unit,
+    onAddPhrase: () -> Unit,
+    onRename: () -> Unit,
+    onMove: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)),
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = (depth * 14).dp)
+            .clickable(onClick = onToggleExpand)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                Icon(
+                    if (isExpanded) Icons.Default.FolderOpen else Icons.Default.Folder,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = folder.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
+                    modifier = Modifier.padding(2.dp)
+                ) {
+                    Text(
+                        text = "$childCount",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                    )
+                }
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onToggleExpand, modifier = Modifier.size(28.dp)) {
+                    Icon(
+                        if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = if (isExpanded) "Collapse" else "Expand",
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Box {
+                    IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Default.MoreVert, contentDescription = "Folder options", modifier = Modifier.size(18.dp))
+                    }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Add phrase here") },
+                            leadingIcon = { Icon(Icons.Default.Add, contentDescription = null) },
+                            onClick = { menuOpen = false; onAddPhrase() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Rename") },
+                            leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                            onClick = { menuOpen = false; onRename() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Move") },
+                            leadingIcon = { Icon(Icons.Default.DriveFileMove, contentDescription = null) },
+                            onClick = { menuOpen = false; onMove() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Delete folder", color = MaterialTheme.colorScheme.error) },
+                            leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                            onClick = { menuOpen = false; onDelete() }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PhraseCard(
+    phrase: TranslationBookmark,
+    depth: Int,
+    onSpeak: () -> Unit,
+    onShowCard: () -> Unit,
+    onCopy: () -> Unit,
+    onRename: () -> Unit,
+    onMove: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = (depth * 14).dp)
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            // Main Phrase Text
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = phrase.translatedText.ifBlank { phrase.name },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    if (phrase.sourceText.isNotBlank()) {
+                        Text(
+                            text = phrase.sourceText,
+                            style = MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                }
+
+                // Language Badge
+                if (phrase.sourceLanguage.isNotBlank() && phrase.targetLanguage.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(4.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.padding(start = 6.dp)
+                    ) {
+                        Text(
+                            text = "${phrase.sourceLanguage.uppercase()} ➔ ${phrase.targetLanguage.uppercase()}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+            // Action Buttons
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    // Play Audio
+                    FilledTonalButton(
+                        onClick = onSpeak,
+                        modifier = Modifier.height(32.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Speak", style = MaterialTheme.typography.labelSmall)
+                    }
+
+                    // Show Card
+                    OutlinedButton(
+                        onClick = onShowCard,
+                        modifier = Modifier.height(32.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                    ) {
+                        Icon(Icons.Default.Fullscreen, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Show", style = MaterialTheme.typography.labelSmall)
+                    }
+
+                    // Copy
+                    IconButton(onClick = onCopy, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy", modifier = Modifier.size(16.dp))
+                    }
+                }
+
+                // 3-dot Menu
+                Box {
+                    IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Default.MoreVert, contentDescription = "Phrase options", modifier = Modifier.size(18.dp))
+                    }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Edit / Rename") },
+                            leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                            onClick = { menuOpen = false; onRename() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Move to folder") },
+                            leadingIcon = { Icon(Icons.Default.DriveFileMove, contentDescription = null) },
+                            onClick = { menuOpen = false; onMove() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
+                            leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                            onClick = { menuOpen = false; onDelete() }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Full-screen high-contrast flashcard to show directly to locals (taxi drivers, waitstaff). */
+@Composable
+private fun BookmarkFlashcardDialog(
+    bookmark: TranslationBookmark,
+    onDismiss: () -> Unit,
+    onSpeak: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Show to Local", style = MaterialTheme.typography.titleMedium)
+                IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Default.Close, contentDescription = "Close")
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = bookmark.translatedText.ifBlank { bookmark.name },
+                            style = MaterialTheme.typography.headlineMedium.copy(fontSize = 28.sp),
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            textAlign = TextAlign.Center,
+                        )
+                        if (bookmark.sourceText.isNotBlank()) {
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.2f))
+                            Text(
+                                text = bookmark.sourceText,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic),
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f),
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+                }
+
+                Button(
+                    onClick = onSpeak,
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Speak Translation", fontWeight = FontWeight.Bold)
+                }
+            }
+        },
+        confirmButton = {},
+    )
+}
+
+@Composable
+private fun CreateFolderDialog(
+    parentId: Long?,
+    onDismiss: () -> Unit,
+    onCreate: (String) -> Unit,
+) {
+    var name by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("New Folder") },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text("Folder name (e.g. Taxi, Food)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = { onCreate(name.trim()) },
+                enabled = name.isNotBlank()
+            ) {
+                Text("Create")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
+private fun RenameBookmarkDialog(
+    item: TranslationBookmark,
+    onDismiss: () -> Unit,
+    onRename: (String) -> Unit,
+) {
+    var name by remember(item.id) { mutableStateOf(item.name) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (item.isFolder) "Rename Folder" else "Rename Phrase") },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text("Name") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = { onRename(name.trim()) },
+                enabled = name.isNotBlank()
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
+private fun CreateCustomPhraseDialog(
+    folders: List<TranslationBookmark>,
+    onDismiss: () -> Unit,
+    onCreate: (String, String, String, Long?) -> Unit,
+) {
+    var title by remember { mutableStateOf("") }
+    var translatedText by remember { mutableStateOf("") }
+    var sourceText by remember { mutableStateOf("") }
+    var parentId by remember { mutableStateOf<Long?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Add Custom Phrase") },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                OutlinedTextField(
+                    value = translatedText,
+                    onValueChange = {
+                        translatedText = it
+                        if (title.isBlank()) title = it
+                    },
+                    label = { Text("Translated Phrase (Foreign)") },
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                )
+                OutlinedTextField(
+                    value = sourceText,
+                    onValueChange = { sourceText = it },
+                    label = { Text("Original Meaning (English)") },
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                )
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("Display Title") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                )
+                Text("Folder", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 4.dp, bottom = 4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = parentId == null,
+                        onClick = { parentId = null },
+                        label = { Text("Top Level") }
+                    )
+                    folders.forEach { folder ->
+                        FilterChip(
+                            selected = parentId == folder.id,
+                            onClick = { parentId = folder.id },
+                            label = { Text(folder.name) }
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onCreate(title.trim(), sourceText.trim(), translatedText.trim(), parentId) },
+                enabled = translatedText.isNotBlank() || sourceText.isNotBlank()
+            ) {
+                Text("Add Phrase")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
 }
 
 @Composable
@@ -2079,14 +2891,35 @@ private fun BookmarkMoveDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Move ${item.name}") },
+        title = { Text("Move \"${item.name}\"") },
         text = {
             Column(modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
-                Text("Choose where to place this item${if (item.isFolder) " and its subtree" else ""}.")
-                TextButton(onClick = { onMove(null) }, modifier = Modifier.fillMaxWidth()) { Text("Top level") }
+                Text(
+                    "Select destination folder:",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 8.dp)
+                )
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp).clickable { onMove(null) }
+                ) {
+                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text("Top Level (Root)", fontWeight = FontWeight.Bold)
+                    }
+                }
                 folders.forEach { folder ->
-                    TextButton(onClick = { onMove(folder.id) }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Inside ${folder.name}")
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)),
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp).clickable { onMove(folder.id) }
+                    ) {
+                        Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(folder.name)
+                        }
                     }
                 }
             }

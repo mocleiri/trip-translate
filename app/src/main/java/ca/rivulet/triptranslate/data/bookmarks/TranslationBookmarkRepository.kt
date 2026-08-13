@@ -11,5 +11,6 @@ class TranslationBookmarkRepository @Inject constructor(private val dao: Transla
     suspend fun addTranslation(name: String, parentId: Long?, source: String, translated: String, sourceLanguage: String, targetLanguage: String) =
         dao.insert(TranslationBookmark(name = name, parentId = parentId, sourceText = source, translatedText = translated, sourceLanguage = sourceLanguage, targetLanguage = targetLanguage, sortOrder = System.nanoTime()))
     suspend fun update(bookmark: TranslationBookmark) = dao.update(bookmark)
-    suspend fun delete(id: Long) = dao.deleteWithChildren(id)
+    suspend fun rename(id: Long, newName: String) = dao.rename(id, newName)
+    suspend fun delete(id: Long) = dao.deleteSubtree(id)
 }
