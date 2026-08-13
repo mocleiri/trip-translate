@@ -148,6 +148,7 @@ import ca.rivulet.triptranslate.data.ModelStatus
 import ca.rivulet.triptranslate.data.TranslationUiState
 import ca.rivulet.triptranslate.data.history.TranslationHistoryEntry
 import ca.rivulet.triptranslate.data.bookmarks.TranslationBookmark
+import ca.rivulet.triptranslate.translation.ModelProfile
 import ca.rivulet.triptranslate.ui.utils.LanguageUtils
 import ca.rivulet.triptranslate.ui.viewmodel.MainViewModel
 import java.io.File
@@ -195,6 +196,7 @@ fun MainScreen(
     var currentMode by remember { mutableStateOf(MainViewMode.STREAM) }
     var showBookmarks by remember { mutableStateOf(false) }
     var bookmarkTarget by remember { mutableStateOf<TranslationHistoryEntry?>(null) }
+    var showTypedTranslation by remember { mutableStateOf(false) }
     val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
 
     val mediaProjectionLauncher = rememberLauncherForActivityResult(
@@ -371,6 +373,17 @@ fun MainScreen(
             // Compact Model Download / Initialization Banner (Only when not ready)
             when (val status = modelStatus) {
                 is ModelStatus.NotDownloaded -> {
+                    val profile = status.profile ?: ModelProfile.STANDARD
+                    val downloadLabel = if (profile.isMlKit) {
+                        "Download Google ML Kit (~30 MB)"
+                    } else {
+                        "Download Hy-MT2 (~1.15 GB)"
+                    }
+                    val description = if (profile.isMlKit) {
+                        "Offline model not downloaded (Google ML Kit)"
+                    } else {
+                        "Offline model not downloaded (High Quality LLM)"
+                    }
                     Card(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
@@ -381,24 +394,25 @@ fun MainScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Text(
-                                "Offline model not downloaded",
+                                description,
                                 style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.weight(1f),
                             )
                             FilledTonalButton(onClick = { viewModel.downloadModel() }) {
-                                Text("Download (~1.1 GB)", style = MaterialTheme.typography.labelSmall)
+                                Text(downloadLabel, style = MaterialTheme.typography.labelSmall)
                             }
                         }
                     }
                 }
                 is ModelStatus.Downloading -> {
+                    val profileName = status.profile?.displayName ?: "translation model"
                     Card(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
                     ) {
                         Column(modifier = Modifier.padding(10.dp)) {
                             Text(
-                                "Downloading translation model (${(status.progress * 100).toInt()}%)...",
+                                "Downloading $profileName (${(status.progress * 100).toInt()}%)...",
                                 style = MaterialTheme.typography.bodySmall,
                             )
                             Spacer(modifier = Modifier.height(4.dp))
@@ -501,6 +515,7 @@ fun MainScreen(
                             },
                             onPickPhoto = { imagePickerLauncher.launch("image/*") },
                             onTakePhoto = { launchCamera() },
+                            onTypeText = { showTypedTranslation = true },
                         )
                     }
 
@@ -549,6 +564,7 @@ fun MainScreen(
                                 faceToFaceTopLang = newTop
                                 viewModel.setLanguageDirection(source = newBottom, target = newTop)
                             },
+                            onTypeText = { showTypedTranslation = true },
                         )
                     }
 
@@ -638,6 +654,13 @@ fun MainScreen(
             onDelete = viewModel::deleteBookmark,
         )
     }
+    if (showTypedTranslation) {
+        TypedTranslationDialog(
+            sourceLanguage = settings.sourceLanguage,
+            onDismiss = { showTypedTranslation = false },
+            onTranslate = { viewModel.translateTypedText(it); showTypedTranslation = false },
+        )
+    }
 }
 
 /** Mode 1: Maximized Stream Mode with Floating Bottom Action Dock. */
@@ -660,6 +683,7 @@ private fun StreamModeContent(
     onToggleMic: () -> Unit,
     onPickPhoto: () -> Unit,
     onTakePhoto: () -> Unit,
+    onTypeText: () -> Unit,
 ) {
     var searchVisible by remember { mutableStateOf(false) }
 
@@ -755,6 +779,9 @@ private fun StreamModeContent(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                IconButton(onClick = onTypeText) {
+                    Icon(Icons.Default.Edit, contentDescription = "Type text to translate")
+                }
 
                 // Primary Mic FAB
                 FloatingActionButton(
@@ -812,6 +839,7 @@ private fun FaceToFaceModeContent(
     onStartSpeakTop: () -> Unit,
     onStartSpeakBottom: () -> Unit,
     onSwapDirection: () -> Unit,
+    onTypeText: () -> Unit,
 ) {
     val latestPending = pendingSegments.lastOrNull()
     val hasActiveSpeech = isRunning && (partialText.isNotBlank() || latestPending != null)
@@ -911,6 +939,9 @@ private fun FaceToFaceModeContent(
                     contentDescription = "Swap speaker direction",
                     tint = MaterialTheme.colorScheme.primary,
                 )
+            }
+            IconButton(onClick = onTypeText) {
+                Icon(Icons.Default.Edit, contentDescription = "Type text to translate")
             }
             HorizontalDivider(modifier = Modifier.weight(1f))
         }
@@ -2029,6 +2060,30 @@ private fun HistoryEntry(
             }
         }
     }
+}
+
+@Composable
+private fun TypedTranslationDialog(
+    sourceLanguage: String,
+    onDismiss: () -> Unit,
+    onTranslate: (String) -> Unit,
+) {
+    var text by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Type ${LanguageUtils.displayName(sourceLanguage)} text") },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                label = { Text("Text to translate") },
+                minLines = 3,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = { TextButton(onClick = { onTranslate(text) }, enabled = text.isNotBlank()) { Text("Translate") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 /** Smart Save dialog for bookmarking a translation from history. */

@@ -19,40 +19,6 @@
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "llama-android", __VA_ARGS__)
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "llama-android", __VA_ARGS__)
 
-static void bind_to_performance_cores() {
-    long num_cores = sysconf(_SC_NPROCESSORS_CONF);
-    if (num_cores <= 4) return;
-
-    std::vector<std::pair<long, int>> core_freqs;
-    for (int i = 0; i < num_cores; ++i) {
-        char path[128];
-        snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", i);
-        FILE * f = fopen(path, "r");
-        long max_freq = 0;
-        if (f) {
-            if (fscanf(f, "%ld", &max_freq) != 1) max_freq = 0;
-            fclose(f);
-        }
-        if (max_freq <= 0) {
-            max_freq = (i >= num_cores / 2) ? 2000000 + i * 100000 : 1000000;
-        }
-        core_freqs.push_back({max_freq, i});
-    }
-
-    std::sort(core_freqs.rbegin(), core_freqs.rend());
-
-    cpu_set_t cpuset;
-    CPU_ZERO(&cpuset);
-    const size_t cores_to_bind = std::min<size_t>(6, core_freqs.size());
-    for (size_t i = 0; i < cores_to_bind; ++i) {
-        CPU_SET(core_freqs[i].second, &cpuset);
-    }
-
-    if (sched_setaffinity(0, sizeof(cpu_set_t), &cpuset) == 0) {
-        LOGI("Bound inference thread to %zu performance cores", cores_to_bind);
-    }
-}
-
 static void prefault_model_file(const std::string & model_path) {
     int fd = open(model_path.c_str(), O_RDONLY);
     if (fd >= 0) {
@@ -180,8 +146,9 @@ Java_ca_rivulet_triptranslate_translation_LlamaCppEngine_nativeLoad(
          model_path.c_str(), stat_ok ? "true" : "false",
          stat_ok ? static_cast<long long>(model_stat.st_size) : -1LL,
          context_size, threads, prompt_threads, model_params.n_gpu_layers);
-    bind_to_performance_cores();
-    prefault_model_file(model_path);
+    if (threads >= 4 && context_size >= 256) {
+        prefault_model_file(model_path);
+    }
     engine->model = llama_model_load_from_file(model_path.c_str(), model_params);
     if (!engine->model) {
         LOGE("model load failed path=%s", model_path.c_str());
@@ -190,11 +157,9 @@ Java_ca_rivulet_triptranslate_translation_LlamaCppEngine_nativeLoad(
     }
 
     auto context_params = llama_context_default_params();
-    context_params.n_ctx = static_cast<uint32_t>(std::max(256, context_size));
-    // S25 FE ARMv9 NEON/SVE2 vector pipelines achieve higher arithmetic intensity
-    // with larger micro-batches during prompt evaluation.
+    context_params.n_ctx = static_cast<uint32_t>(std::max(128, context_size));
     context_params.n_batch = std::min<uint32_t>(512, context_params.n_ctx);
-    context_params.n_ubatch = std::min<uint32_t>(128, context_params.n_batch);
+    context_params.n_ubatch = std::min<uint32_t>(64, context_params.n_batch);
     context_params.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_ENABLED;
     context_params.n_threads = std::max(1, threads);
     context_params.n_threads_batch = std::max(1, prompt_threads);
@@ -218,7 +183,6 @@ Java_ca_rivulet_triptranslate_translation_LlamaCppEngine_nativeGenerate(
     auto * engine = reinterpret_cast<Engine *>(handle);
     if (!engine || !engine->model || !engine->context) return env->NewStringUTF("");
 
-    bind_to_performance_cores();
     const auto * vocab = llama_model_get_vocab(engine->model);
     const std::string input = jstring_to_string(env, prompt);
     const int token_capacity = static_cast<int>(llama_n_ctx(engine->context));
@@ -304,7 +268,6 @@ Java_ca_rivulet_triptranslate_translation_LlamaCppEngine_nativeGenerateWithCache
     auto * engine = reinterpret_cast<Engine *>(handle);
     if (!engine || !engine->model || !engine->context) return env->NewStringUTF("");
 
-    bind_to_performance_cores();
     const auto * vocab = llama_model_get_vocab(engine->model);
     const std::string prefix_text = jstring_to_string(env, prefix);
     const std::string suffix_text = jstring_to_string(env, suffix);
@@ -394,7 +357,6 @@ Java_ca_rivulet_triptranslate_translation_LlamaCppEngine_nativeGenerateWithCache
     auto * engine = reinterpret_cast<Engine *>(handle);
     if (!engine || !engine->model || !engine->context) return env->NewStringUTF("");
 
-    bind_to_performance_cores();
     const auto * vocab = llama_model_get_vocab(engine->model);
     const std::string prefix_text = jstring_to_string(env, prefix);
     const std::string suffix_text = jstring_to_string(env, suffix);

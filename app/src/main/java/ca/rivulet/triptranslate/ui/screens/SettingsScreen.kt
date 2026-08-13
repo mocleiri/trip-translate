@@ -593,11 +593,17 @@ private fun ModelProfileSetting(
     onSelect: (String) -> Unit,
     onDelete: () -> Unit,
 ) {
+    val activeSelection = when (selectedProfile.uppercase()) {
+        "STANDARD" -> ModelProfile.STANDARD
+        "COMPACT" -> ModelProfile.COMPACT
+        else -> optimalProfile
+    }
+
     Column(modifier = Modifier.padding(vertical = 4.dp)) {
         val detectedText = if (isLowRam) {
-            "Detected device with ≤ 4GB RAM (e.g. Galaxy A15). The Compact (IQ2_XS) profile is recommended to ensure stability."
+            "Device has ≤ 4GB RAM (e.g. Galaxy A15). Compact profile is recommended for stability and speed."
         } else {
-            "Detected device with > 4GB RAM. The High Quality (Q4_0) profile is recommended."
+            "Device has > 4GB RAM. High Quality profile is supported."
         }
 
         Surface(
@@ -607,7 +613,7 @@ private fun ModelProfileSetting(
         ) {
             Column(modifier = Modifier.padding(10.dp)) {
                 Text(
-                    text = "Hardware Detection",
+                    text = "Hardware Recommendation",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -621,31 +627,47 @@ private fun ModelProfileSetting(
             }
         }
 
-        val options = listOf(
-            Triple("AUTO", "Auto (${optimalProfile.displayName})", "Detects hardware and selects best profile automatically"),
-            Triple("COMPACT", "Compact (IQ2_XS)", "620 MB — low memory footprint for ≤ 4GB RAM devices"),
-            Triple("STANDARD", "High Quality (Q4_0)", "1.15 GB — full precision for 6GB+ RAM devices")
-        )
+        ModelProfile.entries.forEach { profile ->
+            val isSelected = activeSelection == profile
+            val isRecommended = optimalProfile == profile
 
-        options.forEach { (id, title, subtitle) ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .selectable(
-                        selected = selectedProfile.equals(id, ignoreCase = true),
-                        onClick = { onSelect(id) }
+                        selected = isSelected,
+                        onClick = { onSelect(profile.id) }
                     )
-                    .padding(vertical = 4.dp),
+                    .padding(vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 RadioButton(
-                    selected = selectedProfile.equals(id, ignoreCase = true),
-                    onClick = { onSelect(id) }
+                    selected = isSelected,
+                    onClick = { onSelect(profile.id) }
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Column {
-                    Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = profile.displayName,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        if (isRecommended) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "(Recommended)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    Text(
+                        text = profile.sizeDescription,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }

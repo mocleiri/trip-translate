@@ -2,8 +2,8 @@ package ca.rivulet.triptranslate.di
 
 import ca.rivulet.triptranslate.asr.MlKitSpeechRecognizer
 import ca.rivulet.triptranslate.asr.SpeechRecognizer
+import ca.rivulet.triptranslate.translation.AdaptiveTranslator
 import ca.rivulet.triptranslate.translation.TextTranslator
-import ca.rivulet.triptranslate.translation.LlamaCppTranslator
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -20,5 +20,5 @@ abstract class AppModule {
 
     @Binds
     @Singleton
-    abstract fun bindTextTranslator(impl: LlamaCppTranslator): TextTranslator
+    abstract fun bindTextTranslator(impl: AdaptiveTranslator): TextTranslator
 }

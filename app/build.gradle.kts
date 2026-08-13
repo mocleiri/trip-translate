@@ -172,6 +172,9 @@ dependencies {
     // Google ML Kit Speech Recognition
     implementation("com.google.mlkit:genai-speech-recognition:1.0.0-alpha1")
 
+    // Google ML Kit On-Device Translation (compact model for low-RAM devices)
+    implementation("com.google.mlkit:translate:17.0.3")
+
     // Bundled, on-device OCR models for the screen-capture translator.
     implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation("com.google.mlkit:text-recognition-chinese:16.0.1")

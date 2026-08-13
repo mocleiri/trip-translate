@@ -25,6 +25,7 @@ import ca.rivulet.triptranslate.ocr.OcrTextRecognizer
 import ca.rivulet.triptranslate.service.TranslationService
 import ca.rivulet.triptranslate.translation.HyMt2ModelManager
 import ca.rivulet.triptranslate.translation.LlamaCppEngine
+import ca.rivulet.triptranslate.translation.ModelProfile
 import ca.rivulet.triptranslate.translation.TextTranslator
 import ca.rivulet.triptranslate.tts.TtsEngine
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -36,6 +37,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
@@ -127,27 +129,44 @@ class MainViewModel @Inject constructor(
     val bookmarks: StateFlow<List<TranslationBookmark>> = bookmarkRepository.bookmarks
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val error: StateFlow<String?> = translationUiState.error
-    val modelStatus: StateFlow<ModelStatus> = hyMt2ModelManager.status
-        .map { status ->
-            when (status) {
-                HyMt2ModelManager.DownloadStatus.NotDownloaded -> ModelStatus.NotDownloaded
-                is HyMt2ModelManager.DownloadStatus.Downloading -> ModelStatus.Downloading(
-                    progress = if (status.total > 0) status.downloaded.toFloat() / status.total else 0f,
-                    currentFile = HyMt2ModelManager.FILE_NAME,
-                )
-                HyMt2ModelManager.DownloadStatus.Ready -> ModelStatus.Ready
-                is HyMt2ModelManager.DownloadStatus.Error -> ModelStatus.Error(status.message)
-            }
+    val modelStatus: StateFlow<ModelStatus> = combine(
+        hyMt2ModelManager.status,
+        settingsRepository.settings,
+    ) { status, currentSettings ->
+        val profile = when (currentSettings.modelProfile.uppercase()) {
+            "STANDARD" -> ModelProfile.STANDARD
+            "COMPACT" -> ModelProfile.COMPACT
+            else -> HyMt2ModelManager.detectOptimalProfile(application)
         }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, ModelStatus.NotDownloaded)
+        when (status) {
+            HyMt2ModelManager.DownloadStatus.NotDownloaded -> ModelStatus.NotDownloaded(profile)
+            is HyMt2ModelManager.DownloadStatus.Downloading -> ModelStatus.Downloading(
+                progress = if (status.total > 0) status.downloaded.toFloat() / status.total else 0f,
+                currentFile = status.profile.fileName,
+                profile = status.profile,
+            )
+            HyMt2ModelManager.DownloadStatus.Ready -> ModelStatus.Ready
+            is HyMt2ModelManager.DownloadStatus.Error -> ModelStatus.Error(status.message)
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, ModelStatus.NotDownloaded())
 
     val settings: StateFlow<AppSettings> = settingsRepository.settings
         .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
 
     private val _isTranslationModelLoading = MutableStateFlow(false)
     val isTranslationModelLoading: StateFlow<Boolean> = _isTranslationModelLoading.asStateFlow()
-    private val _isTranslationModelLoaded = MutableStateFlow(llamaCppEngine.isLoaded)
-    val isTranslationModelLoaded: StateFlow<Boolean> = _isTranslationModelLoaded.asStateFlow()
+    private val _isTranslationModelLoadedInternal = MutableStateFlow(llamaCppEngine.isLoaded)
+    val isTranslationModelLoaded: StateFlow<Boolean> = combine(
+        settingsRepository.settings,
+        _isTranslationModelLoadedInternal
+    ) { currentSettings, isLoaded ->
+        val profile = when (currentSettings.modelProfile.uppercase()) {
+            "STANDARD" -> ModelProfile.STANDARD
+            "COMPACT" -> ModelProfile.COMPACT
+            else -> HyMt2ModelManager.detectOptimalProfile(application)
+        }
+        if (profile.isMlKit) true else isLoaded
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, true)
 
     init {
         preloadPipelineComponents()
@@ -204,10 +223,14 @@ class MainViewModel @Inject constructor(
                 ttsEngine.setVoiceByName(initialVoice, ttsLocale)
             }
 
-            try {
-                hyMt2ModelManager.downloadIfNeeded()
-            } catch (e: Exception) {
-                Log.e(TAG, "Hy-MT2 model download failed", e)
+            // Compact ML Kit language packs are small enough for automatic setup.
+            // The 1.15 GB Hy-MT2 model must remain an explicit user download.
+            if (hyMt2ModelManager.getActiveProfile().isMlKit) {
+                try {
+                    hyMt2ModelManager.downloadIfNeeded()
+                } catch (e: Exception) {
+                    Log.e(TAG, "ML Kit language-pack download failed", e)
+                }
             }
         }
     }
@@ -221,7 +244,7 @@ class MainViewModel @Inject constructor(
     fun loadTranslationModel() {
         if (_isTranslationModelLoading.value) return
         if (llamaCppEngine.isLoaded) {
-            _isTranslationModelLoaded.value = true
+            _isTranslationModelLoadedInternal.value = true
             return
         }
         viewModelScope.launch {
@@ -232,7 +255,7 @@ class MainViewModel @Inject constructor(
                         llamaCppEngine.load(hyMt2ModelManager.downloadIfNeeded())
                     }
                 }
-                _isTranslationModelLoaded.value = true
+                _isTranslationModelLoadedInternal.value = true
             } catch (error: Exception) {
                 Log.e(TAG, "Hy-MT2 model load failed", error)
                 translationUiState.setError("Translation model load failed: ${error.message}")
@@ -714,6 +737,29 @@ class MainViewModel @Inject constructor(
         _historySearchQuery.value = query
     }
 
+    /** Translates text typed by the user using the current language direction. */
+    fun translateTypedText(text: String, fromLanguage: String? = null, toLanguage: String? = null) {
+        if (text.isBlank() || translationUiState.isProcessingImage.value) return
+        viewModelScope.launch {
+            val current = settingsRepository.settings.first()
+            val from = fromLanguage ?: current.sourceLanguage
+            val to = toLanguage ?: current.targetLanguage
+            translationUiState.setProcessingImage(true)
+            try {
+                translationUiState.updateOriginal(text.trim())
+                translator.translate(text.trim(), from, to, onToken = { partial ->
+                    translationUiState.updateSegmentTranslation(text.trim(), partial)
+                }).onSuccess { translated ->
+                    translationUiState.updateTranslated(translated)
+                    translationUiState.completeSegment(text.trim(), translated)
+                    translationHistoryRepository.save(text.trim(), translated, from, to)
+                }.onFailure { error -> translationUiState.setError("Translation failed: ${error.message}") }
+            } finally {
+                translationUiState.setProcessingImage(false)
+            }
+        }
+    }
+
     fun deleteHistoryEntry(entry: TranslationHistoryEntry) {
         viewModelScope.launch {
             translationHistoryRepository.markDeleted(entry.id)
@@ -970,4 +1016,3 @@ data class AmapLocationImport(
     val englishTranslation: String = "",
     val isTranslating: Boolean = false,
 )
-

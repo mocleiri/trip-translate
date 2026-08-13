@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import ca.rivulet.triptranslate.data.AppSettings
 import ca.rivulet.triptranslate.data.SettingsRepository
 import ca.rivulet.triptranslate.tts.TtsEngine
+import ca.rivulet.triptranslate.ui.theme.ThemeMode
 import android.content.Context
 import ca.rivulet.triptranslate.translation.HyMt2ModelManager
 import ca.rivulet.triptranslate.translation.ModelProfile
@@ -20,7 +21,7 @@ import javax.inject.Inject
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
-    @ApplicationContext private val context: Context,
+    @param:ApplicationContext private val context: Context,
     private val settingsRepository: SettingsRepository,
     private val ttsEngine: TtsEngine,
     private val modelManager: HyMt2ModelManager,
@@ -204,7 +205,18 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun updateModelProfile(profile: String) {
-        viewModelScope.launch { settingsRepository.updateModelProfile(profile) }
+        viewModelScope.launch {
+            settingsRepository.updateModelProfile(profile)
+            // Download the small offline language packs as soon as Compact is selected.
+            // Large LLM downloads deliberately remain opt-in from the main screen.
+            if (ModelProfile.fromId(profile).isMlKit) {
+                try {
+                    modelManager.downloadIfNeeded()
+                } catch (_: Exception) {
+                    // The main screen exposes the retry state and error message.
+                }
+            }
+        }
     }
 
     fun deleteDownloadedModels() {

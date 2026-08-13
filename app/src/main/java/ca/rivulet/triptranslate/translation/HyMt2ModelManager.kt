@@ -18,6 +18,8 @@ import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
+import javax.inject.Provider
+
 /**
  * Hardware-adaptive translation model profiles.
  */
@@ -31,6 +33,7 @@ enum class ModelProfile(
     val defaultPromptThreads: Int,
     val displayName: String,
     val sizeDescription: String,
+    val isMlKit: Boolean = false,
 ) {
     STANDARD(
         id = "STANDARD",
@@ -40,35 +43,38 @@ enum class ModelProfile(
         defaultContextSize = 512,
         defaultDecodeThreads = 4,
         defaultPromptThreads = 6,
-        displayName = "High Quality",
-        sizeDescription = "Q4_0, ~1.15 GB (Recommended for 6GB+ RAM)"
+        displayName = "High Quality (LLM)",
+        sizeDescription = "Hy-MT2 1.8B (~1.15 GB) • For 6GB+ RAM devices",
+        isMlKit = false,
     ),
     COMPACT(
         id = "COMPACT",
-        fileName = "Hy-MT2-1.8B.i1-IQ2_XS.gguf",
-        downloadUrl = "https://huggingface.co/mradermacher/Hy-MT2-1.8B-i1-GGUF/resolve/main/Hy-MT2-1.8B.i1-IQ2_XS.gguf",
-        minSizeBytes = 450L * 1024L * 1024L,
-        defaultContextSize = 128,
-        defaultDecodeThreads = 2,
-        defaultPromptThreads = 2,
-        displayName = "Compact / Low RAM",
-        sizeDescription = "IQ2_XS, ~620 MB (Recommended for ≤ 4GB RAM)"
+        fileName = "google-mlkit-translate",
+        downloadUrl = "",
+        minSizeBytes = 0L,
+        defaultContextSize = 0,
+        defaultDecodeThreads = 0,
+        defaultPromptThreads = 0,
+        displayName = "Fast / Compact (Google ML Kit)",
+        sizeDescription = "Google ML Kit (~30 MB) • Instant translation for ≤ 4GB devices",
+        isMlKit = true,
     );
 
     companion object {
         fun fromId(id: String): ModelProfile = when (id.uppercase()) {
             "COMPACT" -> COMPACT
             "STANDARD" -> STANDARD
-            else -> STANDARD
+            else -> COMPACT
         }
     }
 }
 
-/** Location, hardware adaptation, and integrity checks for the Hy-MT2 GGUF used by llama.cpp. */
+/** Location, hardware adaptation, and integrity checks for the translation backends. */
 @Singleton
 class HyMt2ModelManager @Inject constructor(
-    @ApplicationContext private val context: Context,
+    @param:ApplicationContext private val context: Context,
     private val settingsRepository: SettingsRepository,
+    private val mlKitTranslatorProvider: Provider<MlKitTranslator>,
 ) {
     companion object {
         fun isLowRamDevice(context: Context): Boolean {
@@ -94,14 +100,6 @@ class HyMt2ModelManager @Inject constructor(
     private val _status = MutableStateFlow<DownloadStatus>(DownloadStatus.NotDownloaded)
     val status: StateFlow<DownloadStatus> = _status.asStateFlow()
 
-    init {
-        // Initial check using optimal profile
-        val defaultProfile = detectOptimalProfile(context)
-        if (isInstalled(defaultProfile)) {
-            _status.value = DownloadStatus.Ready
-        }
-    }
-
     sealed interface DownloadStatus {
         data object NotDownloaded : DownloadStatus
         data class Downloading(val downloaded: Long, val total: Long, val profile: ModelProfile) : DownloadStatus
@@ -121,21 +119,32 @@ class HyMt2ModelManager @Inject constructor(
         }
     }
 
-    fun isInstalled(profile: ModelProfile): Boolean =
-        validate(profile)?.isEmpty() == true
+    suspend fun isInstalled(profile: ModelProfile): Boolean {
+        return if (profile.isMlKit) {
+            mlKitTranslatorProvider.get().isModelDownloaded("en", "zh")
+        } else {
+            validate(profile)?.isEmpty() == true
+        }
+    }
 
     suspend fun isInstalled(): Boolean =
         isInstalled(getActiveProfile())
 
-    fun delete(profile: ModelProfile) {
-        val file = getModelFile(profile)
-        file.delete()
-        File(file.parentFile, "${profile.fileName}.download").delete()
+    suspend fun delete(profile: ModelProfile) = withContext(Dispatchers.IO) {
+        if (profile.isMlKit) {
+            mlKitTranslatorProvider.get().deleteModels()
+        } else {
+            val file = getModelFile(profile)
+            file.delete()
+            File(file.parentFile, "${profile.fileName}.download").delete()
+        }
         _status.value = DownloadStatus.NotDownloaded
     }
 
-    fun delete() {
-        ModelProfile.entries.forEach { delete(it) }
+    suspend fun delete() {
+        for (profile in ModelProfile.entries) {
+            delete(profile)
+        }
     }
 
     suspend fun downloadIfNeeded(): File = withContext(Dispatchers.IO) {
@@ -145,6 +154,20 @@ class HyMt2ModelManager @Inject constructor(
         if (isInstalled(profile)) {
             _status.value = DownloadStatus.Ready
             return@withContext targetFile
+        }
+
+        if (profile.isMlKit) {
+            _status.value = DownloadStatus.Downloading(10L, 30L, profile)
+            try {
+                mlKitTranslatorProvider.get().downloadModelIfNeeded("en", "zh")
+                _status.value = DownloadStatus.Downloading(20L, 30L, profile)
+                mlKitTranslatorProvider.get().downloadModelIfNeeded("zh", "en")
+                _status.value = DownloadStatus.Ready
+                return@withContext targetFile
+            } catch (error: Throwable) {
+                _status.value = DownloadStatus.Error(error.message ?: "Google ML Kit model download failed")
+                throw error
+            }
         }
 
         targetFile.parentFile?.mkdirs()
