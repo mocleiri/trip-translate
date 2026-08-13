@@ -824,7 +824,8 @@ class MainViewModel @Inject constructor(
         chineseLocation: String,
         englishTranslation: String,
         folderId: Long?,
-        folderName: String = "Amap Places"
+        folderName: String = "Amap Places",
+        url: String = ""
     ) {
         viewModelScope.launch {
             var targetParentId = folderId
@@ -846,6 +847,7 @@ class MainViewModel @Inject constructor(
                 translated = chineseLocation.trim(),
                 sourceLanguage = "en",
                 targetLanguage = "zh",
+                url = url.trim(),
             )
             _pendingLocationImport.value = null
         }

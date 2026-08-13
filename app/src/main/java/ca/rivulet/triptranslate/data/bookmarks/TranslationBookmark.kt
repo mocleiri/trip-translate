@@ -16,4 +16,5 @@ data class TranslationBookmark(
     val targetLanguage: String = "",
     val isFolder: Boolean = false,
     val sortOrder: Long = 0,
+    val url: String = "",
 )

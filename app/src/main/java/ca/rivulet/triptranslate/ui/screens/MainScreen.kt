@@ -620,8 +620,8 @@ fun MainScreen(
             importData = importData,
             folders = bookmarks.filter { it.isFolder },
             onDismiss = viewModel::dismissLocationImport,
-            onConfirm = { title, chineseLoc, englishTrans, folderId, folderName ->
-                viewModel.confirmLocationImport(title, chineseLoc, englishTrans, folderId, folderName)
+            onConfirm = { title, chineseLoc, englishTrans, folderId, folderName, url ->
+                viewModel.confirmLocationImport(title, chineseLoc, englishTrans, folderId, folderName, url)
             },
             onCreateFolder = viewModel::createBookmarkFolder,
         )
@@ -2583,6 +2583,19 @@ private fun isLikelyAddress(text: String): Boolean {
     return englishLocationKeywords.any { lower.contains(it) }
 }
 
+private fun extractChineseCity(text: String): String? {
+    val cities = listOf(
+        "上海", "北京", "广州", "深圳", "杭州", "南京", "苏州", "成都", "重庆",
+        "武汉", "西安", "天津", "长沙", "青岛", "厦门", "昆明", "三亚", "海口",
+        "哈尔滨", "大连", "沈阳", "济南", "福州", "郑州", "石家庄", "合肥", "南昌",
+        "贵阳", "南宁", "兰州", "银川", "西宁", "乌鲁木齐", "拉萨", "呼和浩特",
+        "香港", "澳门", "台北", "高雄", "无锡", "常州", "宁波", "温州", "绍兴",
+        "金华", "嘉兴", "台州", "佛山", "东莞", "珠海", "中山", "惠州", "江门",
+        "烟台", "潍坊", "威海", "洛阳", "开封", "桂林", "丽江", "大理", "黄山"
+    )
+    return cities.firstOrNull { text.contains(it) }
+}
+
 /** Opens an address in Amap (高德地图) native app, with fallback to web browser and generic geo intent. */
 private fun openInAmap(context: Context, address: String, shareUrl: String? = null) {
     val cleanAddress = address.trim()
@@ -2616,8 +2629,11 @@ private fun openInAmap(context: Context, address: String, shareUrl: String? = nu
 
     if (cleanAddress.isBlank()) return
 
-    // 2. Try Amap native app POI search intent (dev=0 specifies standard coordinates)
-    val amapPoiIntent = Intent(Intent.ACTION_VIEW, Uri.parse("androidamap://poi?sourceApplication=TripTranslate&keywords=$encoded&dev=0")).apply {
+    // 2. Try Amap native app POI search intent with detected city to bypass local GPS bias
+    val detectedCity = extractChineseCity(cleanAddress)
+    val cityParam = if (detectedCity != null) "&city=" + Uri.encode(detectedCity) else ""
+    val amapPoiUri = "androidamap://poi?sourceApplication=TripTranslate&keywords=$encoded$cityParam&dev=0"
+    val amapPoiIntent = Intent(Intent.ACTION_VIEW, Uri.parse(amapPoiUri)).apply {
         setPackage("com.autonavi.minimap")
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
@@ -2765,7 +2781,7 @@ private fun PhraseCard(
                     // Open in Amap (promoted if detected as address)
                     if (isAddress) {
                         FilledTonalButton(
-                            onClick = { openInAmap(context, addressQuery) },
+                            onClick = { openInAmap(context, addressQuery, phrase.url) },
                             modifier = Modifier.height(32.dp),
                             colors = ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
                             contentPadding = PaddingValues(horizontal = 8.dp),
@@ -2802,7 +2818,7 @@ private fun PhraseCard(
                         DropdownMenuItem(
                             text = { Text("Open in Amap") },
                             leadingIcon = { Icon(Icons.Default.Place, contentDescription = null) },
-                            onClick = { menuOpen = false; openInAmap(context, addressQuery) }
+                            onClick = { menuOpen = false; openInAmap(context, addressQuery, phrase.url) }
                         )
                         DropdownMenuItem(
                             text = { Text("Edit / Rename") },
@@ -2899,7 +2915,7 @@ private fun BookmarkFlashcardDialog(
                     }
 
                     OutlinedButton(
-                        onClick = { openInAmap(context, addressQuery) },
+                        onClick = { openInAmap(context, addressQuery, bookmark.url) },
                         modifier = Modifier.weight(1f).height(48.dp),
                     ) {
                         Icon(Icons.Default.Place, contentDescription = null)
@@ -3103,7 +3119,7 @@ private fun ImportAmapLocationDialog(
     importData: ca.rivulet.triptranslate.ui.viewmodel.AmapLocationImport,
     folders: List<TranslationBookmark>,
     onDismiss: () -> Unit,
-    onConfirm: (title: String, chineseLocation: String, englishTranslation: String, folderId: Long?, folderName: String) -> Unit,
+    onConfirm: (title: String, chineseLocation: String, englishTranslation: String, folderId: Long?, folderName: String, url: String) -> Unit,
     onCreateFolder: (String, Long?) -> Unit,
 ) {
     val context = LocalContext.current
@@ -3251,7 +3267,7 @@ private fun ImportAmapLocationDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    onConfirm(title, chineseLocation, englishTranslation, selectedFolderId, folderName)
+                    onConfirm(title, chineseLocation, englishTranslation, selectedFolderId, folderName, importData.url)
                 },
                 enabled = chineseLocation.isNotBlank() || englishTranslation.isNotBlank()
             ) {
