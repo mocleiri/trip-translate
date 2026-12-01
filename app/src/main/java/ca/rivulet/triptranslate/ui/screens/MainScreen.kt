@@ -2050,9 +2050,11 @@ private fun TypedTranslationDialog(
     val clipboard = LocalClipboardManager.current
     val initialClipboardText = remember { clipboard.getText()?.text.orEmpty() }
     var text by remember { mutableStateOf(initialClipboardText) }
-    var detectedSource by remember { mutableStateOf(detectTypedLanguage(initialClipboardText, sourceLanguage)) }
+    var detectedSource by remember(sourceLanguage, targetLanguage) {
+        mutableStateOf(detectTypedLanguage(initialClipboardText, sourceLanguage, targetLanguage))
+    }
     var automaticDetection by remember { mutableStateOf(true) }
-    val detectedTarget = if (detectedSource.startsWith("zh", ignoreCase = true)) "en" else "zh"
+    val detectedTarget = if (detectedSource.equals(sourceLanguage, ignoreCase = true)) targetLanguage else sourceLanguage
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Type or paste text") },
@@ -2062,7 +2064,9 @@ private fun TypedTranslationDialog(
                     value = text,
                     onValueChange = {
                         text = it
-                        if (automaticDetection) detectedSource = detectTypedLanguage(it, sourceLanguage)
+                        if (automaticDetection) {
+                            detectedSource = detectTypedLanguage(it, sourceLanguage, targetLanguage)
+                        }
                     },
                     label = { Text("Text to translate") },
                     minLines = 3,
@@ -2079,7 +2083,7 @@ private fun TypedTranslationDialog(
                     )
                     IconButton(onClick = {
                         automaticDetection = false
-                        detectedSource = if (detectedSource.startsWith("zh", true)) "en" else "zh"
+                        detectedSource = if (detectedSource.equals(sourceLanguage, ignoreCase = true)) targetLanguage else sourceLanguage
                     }) {
                         Icon(Icons.Default.SwapHoriz, contentDescription = "Switch translation direction")
                     }
@@ -2098,8 +2102,16 @@ private fun TypedTranslationDialog(
     )
 }
 
-private fun detectTypedLanguage(text: String, fallback: String): String =
-    if (text.any { it.code in 0x3400..0x9FFF || it.code in 0xF900..0xFAFF }) "zh" else fallback
+private fun detectTypedLanguage(text: String, primaryLang: String, secondaryLang: String): String {
+    if (text.isBlank()) return primaryLang
+    val hasCyrillic = text.any { it.code in 0x0400..0x04FF || it.code in 0x0500..0x052F }
+    val hasChinese = text.any { it.code in 0x3400..0x9FFF || it.code in 0xF900..0xFAFF }
+    return when {
+        hasChinese -> "zh"
+        hasCyrillic -> "ru"
+        else -> primaryLang
+    }
+}
 
 /** Smart Save dialog for bookmarking a translation from history. */
 @Composable

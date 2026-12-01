@@ -47,6 +47,7 @@ object LanguageUtils {
     fun translatingLabel(code: String): String {
         return when {
             code.startsWith("zh", ignoreCase = true) -> "翻译中…"
+            code.startsWith("ru", ignoreCase = true) -> "Перевод…"
             else -> "Translating…"
         }
     }
@@ -54,6 +55,7 @@ object LanguageUtils {
     fun promptLabel(code: String): String {
         return when {
             code.startsWith("zh", ignoreCase = true) -> "请按下方按钮说话…"
+            code.startsWith("ru", ignoreCase = true) -> "Нажмите внизу, чтобы говорить…"
             else -> "Press below to speak…"
         }
     }

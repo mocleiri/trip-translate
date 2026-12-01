@@ -6,19 +6,21 @@ import ca.rivulet.triptranslate.data.SettingsRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.io.FileOutputStream
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
-import javax.inject.Singleton
-
 import javax.inject.Provider
+import javax.inject.Singleton
 
 /**
  * Hardware-adaptive translation model profiles.
@@ -100,6 +102,28 @@ class HyMt2ModelManager @Inject constructor(
     private val _status = MutableStateFlow<DownloadStatus>(DownloadStatus.NotDownloaded)
     val status: StateFlow<DownloadStatus> = _status.asStateFlow()
 
+    private val managerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    init {
+        managerScope.launch {
+            settingsRepository.settings.collect {
+                if (_status.value !is DownloadStatus.Downloading) {
+                    refreshStatus()
+                }
+            }
+        }
+    }
+
+    suspend fun refreshStatus(): DownloadStatus = withContext(Dispatchers.IO) {
+        val profile = getActiveProfile()
+        val installed = isInstalled(profile)
+        val newStatus = if (installed) DownloadStatus.Ready else DownloadStatus.NotDownloaded
+        if (_status.value !is DownloadStatus.Downloading) {
+            _status.value = newStatus
+        }
+        newStatus
+    }
+
     sealed interface DownloadStatus {
         data object NotDownloaded : DownloadStatus
         data class Downloading(val downloaded: Long, val total: Long, val profile: ModelProfile) : DownloadStatus
@@ -120,8 +144,9 @@ class HyMt2ModelManager @Inject constructor(
     }
 
     suspend fun isInstalled(profile: ModelProfile): Boolean {
+        val targetLang = settingsRepository.settings.first().targetLanguage
         return if (profile.isMlKit) {
-            mlKitTranslatorProvider.get().isModelDownloaded("en", "zh")
+            mlKitTranslatorProvider.get().isModelDownloaded("en", targetLang)
         } else {
             validate(profile)?.isEmpty() == true
         }
@@ -157,11 +182,12 @@ class HyMt2ModelManager @Inject constructor(
         }
 
         if (profile.isMlKit) {
+            val targetLang = settingsRepository.settings.first().targetLanguage
             _status.value = DownloadStatus.Downloading(10L, 30L, profile)
             try {
-                mlKitTranslatorProvider.get().downloadModelIfNeeded("en", "zh")
+                mlKitTranslatorProvider.get().downloadModelIfNeeded("en", targetLang)
                 _status.value = DownloadStatus.Downloading(20L, 30L, profile)
-                mlKitTranslatorProvider.get().downloadModelIfNeeded("zh", "en")
+                mlKitTranslatorProvider.get().downloadModelIfNeeded(targetLang, "en")
                 _status.value = DownloadStatus.Ready
                 return@withContext targetFile
             } catch (error: Throwable) {

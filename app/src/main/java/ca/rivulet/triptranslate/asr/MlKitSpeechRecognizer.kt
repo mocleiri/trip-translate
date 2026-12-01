@@ -222,8 +222,9 @@ class MlKitSpeechRecognizer @Inject constructor(
     /** ML Kit Basic mode supports these documented locales for this app. */
     private fun speechLocaleFor(language: String): Locale {
         return when (language.lowercase()) {
-            "en" -> Locale.US
-            "zh" -> Locale.forLanguageTag("cmn-Hans-CN")
+            "en", "en-us" -> Locale.US
+            "zh", "zh-cn", "zh-hans" -> Locale.forLanguageTag("cmn-Hans-CN")
+            "ru", "ru-ru" -> Locale.forLanguageTag("ru-RU")
             else -> Locale.forLanguageTag(language)
         }
     }

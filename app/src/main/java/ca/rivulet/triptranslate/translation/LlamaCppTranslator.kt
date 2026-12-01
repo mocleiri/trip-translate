@@ -107,20 +107,24 @@ class LlamaCppTranslator @Inject constructor(
     private fun requireSupportedLanguagePair(from: String, to: String) {
         val source = normalizeLanguage(from)
         val target = normalizeLanguage(to)
-        require(source != target && setOf(source, target) == setOf("en", "zh")) {
-            "Hy-MT2 supports only Chinese <-> English translation in this app"
+        val isEnZh = setOf(source, target) == setOf("en", "zh")
+        val isEnRu = setOf(source, target) == setOf("en", "ru")
+        require(source != target && (isEnZh || isEnRu)) {
+            "Offline translation supports English <-> Chinese and English <-> Russian"
         }
     }
 
     private fun normalizeLanguage(language: String): String = when (language.lowercase()) {
         "en", "en-us", "en-gb" -> "en"
         "zh", "zh-cn", "zh-hans" -> "zh"
+        "ru", "ru-ru" -> "ru"
         else -> language.lowercase()
     }
 
     private fun displayLanguage(language: String): String = when (language.lowercase()) {
         "en", "en-us", "en-gb" -> "English"
         "zh", "zh-cn", "zh-hans" -> "Chinese"
+        "ru", "ru-ru" -> "Russian"
         else -> error("Unsupported language: $language")
     }
 

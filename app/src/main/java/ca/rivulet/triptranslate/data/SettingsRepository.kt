@@ -87,6 +87,7 @@ class SettingsRepository @Inject constructor(
         private val KEY_SHOW_ORIGINAL = booleanPreferencesKey("show_original_text")
         private val KEY_SHOW_PARTIAL = booleanPreferencesKey("show_partial_text")
         private val KEY_AUTO_SPEAK = booleanPreferencesKey("auto_speak")
+        private val KEY_CONFIGURED_TARGET_LANG = stringPreferencesKey("configured_target_lang")
         private val KEY_MUTE_MIC_DURING_TTS = booleanPreferencesKey("mute_mic_during_tts")
         private val KEY_DUCK_AUDIO = booleanPreferencesKey("duck_audio")
         private val KEY_AUDIO_DIAGNOSTICS = booleanPreferencesKey("audio_diagnostics")
@@ -99,16 +100,20 @@ class SettingsRepository @Inject constructor(
         val voiceEn = prefs[KEY_TTS_VOICE_EN] ?: if (legacyVoice.contains("en", ignoreCase = true)) legacyVoice else ""
         val voiceZh = prefs[KEY_TTS_VOICE_ZH] ?: if (legacyVoice.contains("zh", ignoreCase = true) || legacyVoice.contains("cmn", ignoreCase = true)) legacyVoice else ""
         val voiceRu = prefs[KEY_TTS_VOICE_RU] ?: if (legacyVoice.contains("ru", ignoreCase = true)) legacyVoice else ""
-        val rawTarget = prefs[KEY_TARGET_LANG] ?: "zh"
-        val resolvedTarget = if (rawTarget.startsWith("ru", ignoreCase = true)) "ru" else "zh"
+        val rawTarget = prefs[KEY_CONFIGURED_TARGET_LANG] ?: prefs[KEY_TARGET_LANG] ?: "zh"
+        val configuredTarget = if (rawTarget.startsWith("ru", ignoreCase = true)) "ru" else "zh"
+        val rawSource = prefs[KEY_SOURCE_LANG] ?: "en"
+        val isSwapped = rawSource.equals(configuredTarget, ignoreCase = true)
+        val currentSource = if (isSwapped) configuredTarget else "en"
+        val currentTarget = if (isSwapped) "en" else configuredTarget
 
         AppSettings(
             audioSource = prefs[KEY_AUDIO_SOURCE]?.let {
                 try { AudioCaptureManager.Source.valueOf(it) }
                 catch (_: Exception) { AudioCaptureManager.Source.MICROPHONE }
             } ?: AudioCaptureManager.Source.MICROPHONE,
-            sourceLanguage = "en",
-            targetLanguage = resolvedTarget,
+            sourceLanguage = currentSource,
+            targetLanguage = currentTarget,
             ttsSpeed = prefs[KEY_TTS_SPEED] ?: 1.0f,
             ttsPitch = prefs[KEY_TTS_PITCH] ?: 1.0f,
             ttsVolume = prefs[KEY_TTS_VOLUME] ?: 1.0f,
@@ -136,14 +141,45 @@ class SettingsRepository @Inject constructor(
     }
 
     suspend fun updateSourceLanguage(lang: String) {
-        context.dataStore.edit { it[KEY_SOURCE_LANG] = "en" }
+        context.dataStore.edit { prefs ->
+            val rawTarget = prefs[KEY_CONFIGURED_TARGET_LANG] ?: prefs[KEY_TARGET_LANG] ?: "zh"
+            val configuredTarget = if (rawTarget.startsWith("ru", ignoreCase = true)) "ru" else "zh"
+            val newSource = if (lang.equals(configuredTarget, ignoreCase = true)) configuredTarget else "en"
+            val newTarget = if (newSource == "en") configuredTarget else "en"
+            prefs[KEY_SOURCE_LANG] = newSource
+            prefs[KEY_TARGET_LANG] = newTarget
+        }
     }
 
     suspend fun updateTargetLanguage(lang: String) {
         val target = if (lang.startsWith("ru", ignoreCase = true)) "ru" else "zh"
         context.dataStore.edit {
-            it[KEY_TARGET_LANG] = target
+            it[KEY_CONFIGURED_TARGET_LANG] = target
             it[KEY_SOURCE_LANG] = "en"
+            it[KEY_TARGET_LANG] = target
+        }
+    }
+
+    suspend fun toggleLanguageDirection() {
+        context.dataStore.edit { prefs ->
+            val rawTarget = prefs[KEY_CONFIGURED_TARGET_LANG] ?: prefs[KEY_TARGET_LANG] ?: "zh"
+            val configuredTarget = if (rawTarget.startsWith("ru", ignoreCase = true)) "ru" else "zh"
+            val currentSource = prefs[KEY_SOURCE_LANG] ?: "en"
+            val newSource = if (currentSource.equals("en", ignoreCase = true)) configuredTarget else "en"
+            val newTarget = if (newSource.equals("en", ignoreCase = true)) configuredTarget else "en"
+            prefs[KEY_SOURCE_LANG] = newSource
+            prefs[KEY_TARGET_LANG] = newTarget
+        }
+    }
+
+    suspend fun setLanguageDirection(source: String, target: String) {
+        context.dataStore.edit { prefs ->
+            val rawTarget = prefs[KEY_CONFIGURED_TARGET_LANG] ?: prefs[KEY_TARGET_LANG] ?: "zh"
+            val configuredTarget = if (rawTarget.startsWith("ru", ignoreCase = true)) "ru" else "zh"
+            val resolvedSource = if (source.equals(configuredTarget, ignoreCase = true)) configuredTarget else "en"
+            val resolvedTarget = if (resolvedSource.equals("en", ignoreCase = true)) configuredTarget else "en"
+            prefs[KEY_SOURCE_LANG] = resolvedSource
+            prefs[KEY_TARGET_LANG] = resolvedTarget
         }
     }
 

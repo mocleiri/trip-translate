@@ -212,7 +212,9 @@ class AndroidSpeechRecognizer @Inject constructor(
         this?.getStringArrayList(PlatformSpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
 
     private fun languageTag(language: String): String = when (language.lowercase()) {
-        "zh" -> "zh-CN"
+        "zh", "zh-cn", "zh-hans" -> "zh-CN"
+        "ru", "ru-ru" -> "ru-RU"
+        "en", "en-us" -> "en-US"
         else -> language.lowercase().ifBlank { "en-US" }.let { if ('-' in it) it else "$it-US" }
     }
 }

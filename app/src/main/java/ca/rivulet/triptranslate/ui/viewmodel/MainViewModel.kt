@@ -959,20 +959,17 @@ class MainViewModel @Inject constructor(
 
     fun toggleLanguageDirection() {
         viewModelScope.launch {
-            val current = settings.value
-            val newSource = current.targetLanguage
-            val newTarget = current.sourceLanguage
-            settingsRepository.updateSourceLanguage(newSource)
-            settingsRepository.updateTargetLanguage(newTarget)
-            reprocessCurrentImage(newSource, newTarget)
+            settingsRepository.toggleLanguageDirection()
+            val current = settingsRepository.settings.first()
+            reprocessCurrentImage(current.sourceLanguage, current.targetLanguage)
         }
     }
 
     fun setLanguageDirection(source: String, target: String) {
         viewModelScope.launch {
-            settingsRepository.updateSourceLanguage(source)
-            settingsRepository.updateTargetLanguage(target)
-            reprocessCurrentImage(source, target)
+            settingsRepository.setLanguageDirection(source, target)
+            val current = settingsRepository.settings.first()
+            reprocessCurrentImage(current.sourceLanguage, current.targetLanguage)
         }
     }
 
