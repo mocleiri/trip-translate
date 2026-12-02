@@ -1,4 +1,30 @@
-# Travel Translator 2026
+# Trip Translate
+
+I forked Iliya Brook's [Instant Voice Translate](https://github.com/IliyaBrook/InstantVoiceTranslate) for my summer 2026 trip to China. I wanted one Android app for talking with people, reading Chinese menus and signs, and saving useful phrases and places along the way. This fork keeps the upstream [MIT License](LICENSE).
+
+## What changed in this fork
+
+- **On-device translation** uses Tencent Hy-MT2 through `llama.cpp`, with a compact Google ML Kit mode for phones with less memory.
+- **Face-to-face conversations** have a dedicated mode with separate turns and playback for each speaker.
+- **Photo and PDF translation** lets you select the text you want to translate, with a Chinese-only filter for mixed-language images.
+- **Travel Phrasebook** saves translations in folders and supports flashcard practice and offline audio playback.
+- **Amap integration** lets you search for places by city and save locations shared from Amap through the Android share sheet.
+
+## Screenshots
+
+Captured on an Android 15 emulator using sample travel data.
+
+| Stream | Face-to-Face | Camera OCR |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/stream.png" width="250" alt="Stream history with an English train station question translated into Chinese"> | <img src="docs/screenshots/face-to-face.png" width="250" alt="Split English and Chinese conversation view with the top panel facing the other speaker"> | <img src="docs/screenshots/camera.png" width="250" alt="Chinese menu with selectable text boxes and the Chinese Only filter enabled"> |
+| Translate typed text and revisit the result. | Share one screen with the other speaker. | Select Chinese text from a menu. |
+
+| PDF OCR | Travel Phrasebook | Amap Import |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/pdf.png" width="250" alt="Imported Chinese station guide PDF with page navigation and a Recognize text button"> | <img src="docs/screenshots/phrasebook.png" width="250" alt="Travel Phrasebook showing a saved translation and an Amap Places folder"> | <img src="docs/screenshots/amap-import.png" width="250" alt="Amap import dialog with a Chinese address and its English translation for Beijing South Railway Station"> |
+| Open a station guide and recognize its text. | Save phrases and places for later. | Review a shared place before saving it. |
+
+---
 
 High-performance, private on-device voice and photo translation app for Android. Captures live audio from microphone or system audio, recognizes speech on-device, translates text locally via **Hy-MT2 (llama.cpp ARM NEON)**, and speaks the translation in real-time via Android TTS with pipelined clause streaming.
 
